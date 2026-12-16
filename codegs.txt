@@ -5,7 +5,7 @@
  */
 const SHEET_ID = '1jkeubsv8jUjJeyXkOM2HNbhY60HnAm6J-w4ZbI-WdSg';
 const TABS = ['Properties', 'Units', 'Guests', 'Bookings', 'Chats', 'Issues', 'Jobs', 'Approvals',
-  'Contractors', 'Scores', 'Lessons', 'Playbooks', 'Costs', 'Settings', 'Rates', 'Reviews', 'Flows', 'CaseReports'];
+  'Contractors', 'Scores', 'Lessons', 'Playbooks', 'Costs', 'Settings', 'Rates', 'Reviews', 'Flows', 'CaseReports', 'ReviewFlags'];
 const SIMOWNER = 'Rob (simulated owner)';
 var SIMMODE_ = false;
 const OWNER = 'Owner';
@@ -17,7 +17,7 @@ function setupApiToken() {
   if (!p.getProperty('API_TOKEN')) p.setProperty('API_TOKEN', Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, ''));
   return 'API token is set (' + p.getProperty('API_TOKEN').length + ' characters)';
 }
-var API_FNS_ = { getAll: 1, askAgent: 1, speakEL: 1, decideApproval: 1, addInstruction: 1, setChatMode: 1, setPaused: 1, setSimDate: 1, reviewLesson: 1, sendAsPerson: 1, runScenario: 1, endOfDay: 1, runBatch: 1, runConflict: 1, followUpSilent: 1, repairState: 1, migrateNames: 1, seedMore: 1 };
+var API_FNS_ = { getAll: 1, askAgent: 1, speakEL: 1, decideApproval: 1, addInstruction: 1, setChatMode: 1, setPaused: 1, setSimDate: 1, reviewLesson: 1, sendAsPerson: 1, runScenario: 1, endOfDay: 1, runBatch: 1, runConflict: 1, followUpSilent: 1, repairState: 1, reviewCases: 1, flagAction: 1, completeJob: 1, guestConfirmed: 1, migrateNames: 1, seedMore: 1 };
 function doPost(e) {
   let out;
   try {
@@ -163,9 +163,9 @@ function afterDecision_(row, decision) {
     if (job) patch_('Jobs', 'job_id', job.job_id, { status: 'scheduled' });
     msg = 'Case ' + (iss ? iss.issue_id : '') + ' moves to scheduled. Daniel arranges the ' + (row.type === 'repair' ? 'contractor' : 'move') + ' and closes the case when it is done.';
   } else if (iss && !stillWaiting) {
-    setIssue_(iss.issue_id, 'closed');
+    setIssue_(iss.issue_id, 'awaiting guest');
     if (job) patch_('Jobs', 'job_id', job.job_id, { status: 'cancelled' });
-    msg = 'Case ' + iss.issue_id + ' closed after the decision (' + decision + ').';
+    msg = 'Case ' + iss.issue_id + ' now waits for the guest to confirm it is sorted (decision: ' + decision + '). It is not closed yet.';
   } else if (iss) msg = 'Case ' + iss.issue_id + ' stays open: another decision is still waiting.';
   if (msg) log_(row.booking_id, 'System', row.proposed_by, msg, 'system');
   return msg;
@@ -179,7 +179,7 @@ function repairState() {
     if (ap.some(function (a) { return a.status === 'waiting'; })) { setIssue_(i.issue_id, 'waiting for owner'); out.push(i.issue_id + ' waiting for owner'); return; }
     const last = ap[ap.length - 1];
     if ((last.type === 'repair' || last.type === 'relocation') && last.status !== 'rejected') { setIssue_(i.issue_id, 'scheduled'); out.push(i.issue_id + ' scheduled'); }
-    else { setIssue_(i.issue_id, 'closed'); out.push(i.issue_id + ' closed'); }
+    else { setIssue_(i.issue_id, 'awaiting guest'); out.push(i.issue_id + ' awaiting guest'); }
   });
   return { fixed: out, data: getAll() };
 }
@@ -652,23 +652,54 @@ function simOwnerDecide_(id) {
   return dec + (dec === 'changed' ? ' EUR ' + amt : '') + (note ? ' (' + note + ')' : '') + ' [simulated]';
 }
 
-/** Close the loop: confirm to the guest, mark the case closed, write Nora's report. */
+/** A case closes only when it is really finished: no decision waiting, fix done, guest confirmed (or no reply 24 h after a follow-up). Never on an agent's own claim. */
+const CONFIRM_RE = /(thank|thanks|sorted|works now|working now|fixed|resolved|all good|perfect|faleminderit|u zgjidh|punon tani|në rregull|rregull)/i;
+const DENY_RE = /(not |n't|still|nuk |akoma|ende |përsëri)/i;
+const FU_TEXTS_ = ['Hello, I wanted to check whether this is sorted now. Please tell us if you still need help.', 'Përshëndetje, doja të shihja nëse çështja është zgjidhur. Na tregoni nëse keni nevojë për ndihmë.'];
+function ts_(s) { return new Date(String(s).replace(' ', 'T')).getTime(); }
+function closeBlock_(D, i) {
+  if (D.Approvals.some(function (a) { return a.booking_id === i.booking_id && a.status === 'waiting'; })) return 'a decision is still waiting';
+  if (i.urgency === 'emergency') return 'safety case: only the owner closes it';
+  const job = D.Jobs.filter(function (j) { return j.issue_id === i.issue_id && j.status !== 'done' && j.status !== 'cancelled'; })[0];
+  if (job) return 'job ' + job.job_id + ' is not done';
+  const rep = D.Approvals.filter(function (a) { return a.booking_id === i.booking_id && (a.type === 'repair' || a.type === 'relocation') && (a.status === 'approved' || a.status === 'changed'); });
+  if (rep.length && !D.Jobs.some(function (j) { return j.issue_id === i.issue_id && j.status === 'done'; }) && i.status === 'scheduled') return 'the approved fix is not marked done';
+  const msgs = D.Chats.filter(function (m) { return m.booking_id === i.booking_id && m.mode !== 'system'; });
+  let lastEmp = -1; msgs.forEach(function (m, k) { if (AGENTS.indexOf(m.sender) >= 0) lastEmp = k; });
+  const after = msgs.slice(lastEmp + 1).filter(function (m) { return AGENTS.indexOf(m.sender) < 0 && m.sender !== OWNER && m.sender !== 'System'; });
+  if (after.some(function (m) { return CONFIRM_RE.test(m.text) && !DENY_RE.test(m.text); })) return '';
+  const fu = msgs.filter(function (m) { return AGENTS.indexOf(m.sender) >= 0 && FU_TEXTS_.indexOf(m.text) >= 0; }).pop();
+  if (fu && !after.length && (ts_(now_()) - ts_(fu.time)) / 36e5 >= 24) return '';
+  return after.length ? 'the guest has not confirmed it is sorted' : 'the guest has not confirmed yet';
+}
+function tryClose_(iid, how) {
+  const D = getAll(), i = D.Issues.filter(function (x) { return x.issue_id === iid; })[0];
+  if (!i || i.status === 'closed') return { closed: false, why: 'already closed' };
+  const why = closeBlock_(D, i);
+  if (why) return { closed: false, why: why };
+  locked_(function () { setIssue_(iid, 'closed'); log_(i.booking_id, 'System', '', 'Case ' + iid + ' closed (' + (how || 'guest confirmed it is sorted') + '). Outcome logged for Nora.', 'system'); });
+  return { closed: true, why: '' };
+}
+
+/** After the employee has done their part: ask the guest to confirm, never close alone. */
 function closeCase_(x) {
   const b = x.b, g = x.g, c = x.c, lang = x.lang;
-  const waitingOwner = x.apId && !x.ownerDec, emergency = c.urg === 'emergency';
+  const emergency = c.urg === 'emergency';
   const owner = c.kind === 'money' ? (c.proposer || 'Emma') : (c.kind === 'issue' ? 'Daniel' : 'Emma');
-  let status = 'closed', next = '';
-  if (emergency) { status = 'open'; next = 'Safety case: Robo is alerted and decides. Daniel watches it.'; problems_(x, 'safety case, owner alerted'); }
-  else if (waitingOwner) { status = 'open'; next = 'Waiting for Robo on ' + x.apId + '. ' + owner + ' follows up if the guest writes again.'; }
-  if (status === 'closed') {
-    const T = { en: 'We are glad this is sorted. We consider this case closed for now. Please write to us any time if anything else comes up.', sq: 'Gëzohemi që u zgjidh. E konsiderojmë këtë rast të mbyllur për momentin. Na shkruani kurdo nëse dalin gjëra të tjera.' };
-    locked_(function () {
-      log_(b.booking_id, owner, g.name, T[lang], 'AI', { lang: lang, tokens: 0, cost: 0 });
-      if (x.iid) setIssue_(x.iid, 'closed');
-      log_(b.booking_id, 'System', '', 'Case closed by ' + owner + (x.iid ? ' (issue ' + x.iid + ')' : '') + '. Outcome logged for Nora.', 'system');
-    });
-  } else {
-    locked_(function () { log_(b.booking_id, 'System', '', 'Case stays open. Owner: ' + owner + '. Next step: ' + next, 'system'); });
+  let outcome = '', state = '';
+  const cur = x.iid ? getAll().Issues.filter(function (i) { return i.issue_id === x.iid; })[0] : null;
+  if (emergency) { outcome = 'Open: safety case, Robo is alerted and decides. Daniel watches it.'; problems_(x, 'safety case, owner alerted'); }
+  else if (x.apId && !x.ownerDec) outcome = 'Open: waiting for Robo on ' + x.apId + '. ' + owner + ' follows up if the guest writes again.';
+  else if (!cur) outcome = 'Answered. No case was opened, so nothing to close.';
+  else if (cur.status === 'scheduled') outcome = 'Scheduled: the fix is not done yet. Daniel closes it after the job is done and the guest confirms.';
+  else {
+    const ask = { en: 'Is everything sorted now? Please reply to confirm, or tell us what is still wrong.', sq: 'A është gjithçka në rregull tani? Ju lutem na konfirmoni, ose na tregoni çfarë mbetet.' };
+    locked_(function () { log_(b.booking_id, owner, g.name, ask[lang], 'AI', { lang: lang, tokens: 0, cost: 0 }); if (x.iid && cur.status !== 'awaiting guest') setIssue_(x.iid, 'awaiting guest'); });
+    // simulated guest answers (canned, no AI)
+    const ok = Math.random() < 0.75, gr = ok ? { en: 'Yes, thank you, it is sorted now.', sq: 'Po, faleminderit, tani është në rregull.' } : { en: 'No, it is still not working.', sq: 'Jo, akoma nuk punon.' };
+    locked_(function () { log_(b.booking_id, g.name || 'Guest', owner, gr[lang], 'AI', { lang: lang }); });
+    if (ok) { const r = tryClose_(x.iid, 'guest confirmed it is sorted'); outcome = r.closed ? 'Closed after the guest confirmed it is sorted.' : 'Awaiting: guest confirmed, but ' + r.why + '.'; }
+    else { locked_(function () { setIssue_(x.iid, 'open'); log_(b.booking_id, 'System', owner, 'Guest says it is still not working: case ' + x.iid + ' reopened.', 'system'); }); outcome = 'Reopened: guest says it is still not working.'; problems_(x, 'guest says not fixed'); }
   }
   const secs = Math.round((Date.now() - x.t0) / 100) / 10, pr = x.problems.slice();
   if (x.blocked) pr.push('conflict check: ' + x.blocked.kind);
@@ -682,9 +713,9 @@ function closeCase_(x) {
   let fid = ''; try { const f = flowFor_(getAll(), x.msg); fid = f ? f.flow_id : ''; } catch (e) {}
   const sh = ss_().getSheetByName('CaseReports');
   if (sh) locked_(function () {
-    append_('CaseReports', { report_id: nextId_(sh, 'R-', 3), time: now_(), booking_id: b.booking_id, case_type: SIM_LABELS[x.level] || x.level, flow_id: fid, handled_by: owner + (c.kind === 'money' && c.issue ? ' + Daniel' : ''), seconds: secs, outcome: status === 'closed' ? 'Closed' + (x.ownerDec ? ' after simulated owner: ' + x.ownerDec : '') : 'Open: ' + next, quality: pr.length ? 'Problem: ' + pr.join('; ') : 'Smooth', suggestion: sug, sim: x.ownerOn ? 'simulated owner' : 'owner pending', cost_usd: Math.round((x.usd || 0) * 1e6) / 1e6 });
+    append_('CaseReports', { report_id: nextId_(sh, 'R-', 3), time: now_(), booking_id: b.booking_id, case_type: SIM_LABELS[x.level] || x.level, flow_id: fid, handled_by: owner + (c.kind === 'money' && c.issue ? ' + Daniel' : ''), seconds: secs, outcome: outcome + (x.ownerDec ? ' Simulated owner: ' + x.ownerDec : ''), quality: pr.length ? 'Problem: ' + pr.join('; ') : 'Smooth', suggestion: sug, sim: x.ownerOn ? 'simulated owner' : 'owner pending', cost_usd: Math.round((x.usd || 0) * 1e6) / 1e6 });
   });
-  return 'Nora report: ' + (status === 'closed' ? 'closed' : 'open') + ', ' + secs + ' s, ' + (pr.length ? 'problem: ' + pr.join('; ') : 'smooth') + '.';
+  return 'Nora report: ' + outcome + ' ' + secs + ' s, ' + (pr.length ? 'problem: ' + pr.join('; ') : 'smooth') + '.';
 }
 function problems_(x, t) { x.problems.push(t); }
 
@@ -694,7 +725,7 @@ function followUpSilent() {
   D.Issues.filter(function (i) { return i.status !== 'closed' && i.status !== 'waiting for owner' && i.status !== 'scheduled'; }).forEach(function (i) {
     const msgs = D.Chats.filter(function (m) { return m.booking_id === i.booking_id && m.mode !== 'system'; });
     const last = msgs[msgs.length - 1]; if (!last || AGENTS.indexOf(last.sender) < 0) return;
-    const age = (Date.now() - new Date(String(last.time || last.timestamp || '').replace(' ', 'T')).getTime()) / 36e5;
+    const age = (ts_(now_()) - ts_(last.time)) / 36e5;
     if (!(age >= 3)) return;
     const b = D.Bookings.filter(function (x) { return x.booking_id === i.booking_id; })[0], g = b ? (D.Guests.filter(function (x) { return x.guest_id === b.guest_id; })[0] || {}) : {};
     const sq = g.writes_in === 'sq', text = sq ? 'Përshëndetje, doja të shihja nëse çështja është zgjidhur. Na tregoni nëse keni nevojë për ndihmë.' : 'Hello, I wanted to check whether this is sorted now. Please tell us if you still need help.';
@@ -702,13 +733,15 @@ function followUpSilent() {
     locked_(function () { log_(i.booking_id, last.sender, g.name, text, 'AI', { lang: sq ? 'sq' : 'en', tokens: 0, cost: 0 }); });
     done.push(i.issue_id);
   });
-  return { followed: done, data: getAll() };
+  const closed = [];
+  getAll().Issues.filter(function (i) { return i.status === 'awaiting guest'; }).forEach(function (i) { const r = tryClose_(i.issue_id, 'no reply 24 h after a follow-up'); if (r.closed) closed.push(i.issue_id); });
+  return { followed: done, closed: closed, data: getAll() };
 }
 function stuck_(D) {
   const out = [];
   D.Issues.filter(function (i) { return i.status !== 'closed' && i.status !== 'scheduled'; }).forEach(function (i) {
     const hasAp = D.Approvals.some(function (a) { return a.booking_id === i.booking_id && a.status === 'waiting'; });
-    const age = (Date.now() - new Date(String(i.opened).replace(' ', 'T')).getTime()) / 36e5;
+    const age = (ts_(now_()) - ts_(i.opened)) / 36e5;
     if (hasAp) out.push(i.issue_id + ' (' + i.category + '): waiting for Robo'); else if (age > 2) out.push(i.issue_id + ' (' + i.category + '): open ' + Math.round(age) + ' h, no next step');
   });
   return out;
@@ -719,6 +752,76 @@ function dayReport_(D) {
   const avg = r.length ? Math.round(r.reduce(function (a, x) { return a + Number(x.seconds || 0); }, 0) / r.length * 10) / 10 : 0;
   const sg = {}; r.forEach(function (x) { if (x.suggestion && x.suggestion !== 'No change needed.') sg[x.suggestion] = 1; });
   return 'Nora: ' + r.length + ' cases today, ' + (r.length - open.length) + ' closed, ' + open.length + ' open, ' + bad.length + ' with problems, average ' + avg + ' s. ' + (Object.keys(sg).length ? 'Suggestions: ' + Object.keys(sg).slice(0, 4).join(' | ') : 'No suggestions.');
+}
+
+/* ---------- Nora's review: premature closures (rules, no AI) and wrong answers (small AI sample) ---------- */
+function flagExists_(D, iid, kind, msgId) { return (D.ReviewFlags || []).some(function (f) { return f.issue_id === iid && f.kind === kind && String(f.msg_id || '') === String(msgId || ''); }); }
+function addFlag_(o) {
+  const sh = ss_().getSheetByName('ReviewFlags'); if (!sh) return '';
+  return locked_(function () { const id = nextId_(sh, 'F-', 3); append_('ReviewFlags', { flag_id: id, time: now_(), booking_id: o.booking_id, issue_id: o.issue_id || '', msg_id: o.msg_id || '', kind: o.kind, what_wrong: o.what, suggested_fix: o.fix, status: o.status || 'open', confirmed_by: o.by || '', reviewed_by: 'Nora' }); return id; });
+}
+function reviewCases(useAI, n) {
+  const D = getAll(), out = { reopened: [], flagged: [], reviewed: 0 };
+  D.Issues.filter(function (i) { return i.status === 'closed'; }).forEach(function (i) {
+    const why = closeBlock_(D, i);
+    if (!why || flagExists_(D, i.issue_id, 'premature closure', '')) return;
+    const rep = D.Approvals.some(function (a) { return a.booking_id === i.booking_id && (a.type === 'repair' || a.type === 'relocation') && a.status !== 'rejected' && a.status !== 'waiting'; });
+    locked_(function () { setIssue_(i.issue_id, rep ? 'scheduled' : 'awaiting guest'); log_(i.booking_id, 'System', 'Nora', 'Nora reopened case ' + i.issue_id + ': it was closed too early (' + why + ').', 'system'); });
+    const fid = addFlag_({ booking_id: i.booking_id, issue_id: i.issue_id, kind: 'premature closure', what: 'Case ' + i.issue_id + ' (' + i.category + ') was closed but ' + why + '.', fix: 'Do not close a case until the guest confirms it is sorted, the fix is done and no decision is waiting. Ask the guest to confirm first.', status: 'confirmed', by: 'Nora (rule check)' });
+    out.reopened.push(i.issue_id); out.flagged.push(fid);
+  });
+  if (out.reopened.length && !getAll().Lessons.some(function (l) { return /closing rule/.test(l.evidence); })) locked_(function () { addLesson_('All', 'review', 'Never close a case on your own claim. Close only after the guest confirms it is sorted (or 24 h after a follow-up with no reply), the fix is done and no decision is waiting.', 'Review flag, confirmed by Nora (rule check), closing rule', 'proposed'); });
+  if (useAI) { try { out.reviewed = aiReview_(Math.min(Number(n) || 2, 4), out); } catch (e) { out.aiError = e.message; } }
+  out.data = getAll(); return out;
+}
+function addLesson_(agent, ctype, rule, evidence, status) { const sh = ss_().getSheetByName('Lessons'); append_('Lessons', { lesson_id: nextId_(sh, 'L-', 3), agent: agent, rule: rule, case_type: ctype, evidence: evidence, status: status, playbook_version: 'v1' }); }
+function aiReview_(n, out) {
+  const D = getAll(), props = PropertiesService.getScriptProperties(), done = [];
+  const cands = D.Bookings.filter(function (b) { return D.Chats.some(function (m) { return m.booking_id === b.booking_id && AGENTS.indexOf(m.sender) >= 0 && m.mode !== 'system'; }); }).reverse();
+  for (let k = 0; k < cands.length && done.length < n; k++) {
+    const b = cands[k], ch = D.Chats.filter(function (m) { return m.booking_id === b.booking_id && m.mode !== 'system'; }).slice(-10), last = ch[ch.length - 1].msg_id, key = 'rev_' + b.booking_id + '_' + last;
+    if (props.getProperty(key)) continue;
+    props.setProperty(key, '1');
+    const g = D.Guests.filter(function (x) { return x.guest_id === b.guest_id; })[0] || {};
+    const flow = flowFor_(D, ch.map(function (m) { return m.text; }).join(' '));
+    const prompt = 'You are Nora, the reviewer. Check the employees\' replies in this guest chat. A reply is wrong or weak if it: contradicts the DATA, ignores part of the guest\'s question, uses the wrong language, promises money or a time not decided, mentions the owner, invents facts, or skips the playbook. Reply with ONLY JSON: {"ok":true} or {"ok":false,"flags":[{"msg":"<msg_id>","kind":"wrong answer|weak answer|missing info|promise","what":"<what is wrong, max 25 words>","fix":"<how to answer instead, max 25 words>"}]}.\n' + (flow ? flowText_(flow) + '\n' : '') + 'DATA:\n' + context_(D, b.booking_id) + '\nCHAT (id, sender):\n' + ch.map(function (m) { return m.msg_id + ' ' + m.sender + ': ' + String(m.text).slice(0, 300); }).join('\n');
+    const r = callClaude_('Nora', 'You review customer-service chats strictly and briefly.', prompt, 300);
+    let js = null; try { js = JSON.parse(/\{[\s\S]*\}/.exec(r.text)[0]); } catch (e) {}
+    done.push(b.booking_id);
+    if (js && js.ok === false && js.flags) js.flags.slice(0, 3).forEach(function (f) {
+      const iss = D.Issues.filter(function (i) { return i.booking_id === b.booking_id; }).pop();
+      const fid = addFlag_({ booking_id: b.booking_id, issue_id: iss ? iss.issue_id : '', msg_id: f.msg || '', kind: f.kind || 'weak answer', what: f.what || '', fix: f.fix || '' }); out.flagged.push(fid);
+    });
+  }
+  return done.length;
+}
+/** Robo (or Alice for rule items) confirms or dismisses a flag. Confirmed mistakes become lessons, labelled by who confirmed. */
+function flagAction(id, action) {
+  const D = getAll(), f = (D.ReviewFlags || []).filter(function (x) { return x.flag_id === id; })[0];
+  if (!f) throw new Error('Flag not found.');
+  return locked_(function () {
+    if (action === 'confirm') {
+      patch_('ReviewFlags', 'flag_id', id, { status: 'confirmed', confirmed_by: 'Robo' });
+      const m = D.Chats.filter(function (x) { return x.msg_id === f.msg_id; })[0], ag = m && AGENTS.indexOf(m.sender) >= 0 ? m.sender : 'All';
+      addLesson_(ag, 'review', f.suggested_fix, 'Review flag ' + id + ' (' + f.kind + '), confirmed by Robo', 'approved');
+      log_(f.booking_id, 'System', ag, 'Robo confirmed review flag ' + id + '. Lesson added for ' + ag + '.', 'system');
+    } else if (action === 'dismiss') patch_('ReviewFlags', 'flag_id', id, { status: 'dismissed', confirmed_by: 'Robo' });
+    else if (action === 'reopen' && f.issue_id) { setIssue_(f.issue_id, 'open'); patch_('ReviewFlags', 'flag_id', id, { status: 'confirmed', confirmed_by: 'Robo' }); log_(f.booking_id, 'System', '', 'Robo reopened case ' + f.issue_id + '.', 'system'); }
+    return getAll();
+  });
+}
+/** Daniel marks the fix done; the case then waits for the guest, it is not closed. */
+function completeJob(issueId) {
+  return locked_(function () {
+    const D = getAll(), i = D.Issues.filter(function (x) { return x.issue_id === issueId; })[0]; if (!i) throw new Error('Case not found.');
+    D.Jobs.filter(function (j) { return j.issue_id === issueId && j.status !== 'done' && j.status !== 'cancelled'; }).forEach(function (j) { patch_('Jobs', 'job_id', j.job_id, { status: 'done' }); });
+    setIssue_(issueId, 'awaiting guest'); log_(i.booking_id, 'System', 'Daniel', 'Fix for ' + issueId + ' marked done. Daniel asks the guest to confirm; the case is not closed yet.', 'system');
+    return getAll();
+  });
+}
+/** Robo closes a case himself (overrides the rules). */
+function guestConfirmed(issueId) {
+  return locked_(function () { const i = getAll().Issues.filter(function (x) { return x.issue_id === issueId; })[0]; if (!i) throw new Error('Case not found.'); setIssue_(issueId, 'closed'); log_(i.booking_id, 'System', '', 'Robo closed case ' + issueId + ' himself.', 'system'); return getAll(); });
 }
 
 /** Learning run: plays up to n random scenarios (capped per day), then Nora proposes one lesson for the owner to approve. */
@@ -736,6 +839,7 @@ function runBatch(n) {
     try { const r = runScenario(lv, ''); props.setProperty('simruns_' + day, String(Number(props.getProperty('simruns_' + day) || 0) + 1)); done.push(SIM_LABELS[lv] || lv); steps.push((SIM_LABELS[lv] || lv) + ': ' + r.steps.join(' ')); }
     catch (e) { steps.push('Stopped: ' + e.message); break; }
   }
+  try { const rv = reviewCases(true, 2); steps.push('Nora reviewed ' + rv.reviewed + ' chats, reopened ' + rv.reopened.length + ' cases, flagged ' + rv.flagged.length + '.'); } catch (e) { steps.push('Nora review skipped: ' + e.message); }
   if (done.length) {
     try {
       const nr = agentReply_('Nora', 'These simulated cases were just handled: ' + done.join(', ') + '.', '', 'Task: propose ONE short rule (max 25 words) that would make the team handle such cases more smoothly, based only on these case types and the DATA. Reply with only the rule.');
@@ -755,6 +859,7 @@ function endOfDay(withSummary) {
     const sm = agentReply_('Alice', 'Give the owner the end-of-day report: what happened today, what waits for decision, and tomorrow\'s schedule.', '', 'Task:').text;
     summary = sm + closeFor_('Alice', sm, '', '', '');
   }
+  try { reviewCases(false); } catch (e) {}
   const D2 = getAll();
   return { summary: summary, report: dayReport_(D2), stuck: stuck_(D2), data: D2 };
 }

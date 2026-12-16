@@ -169,7 +169,9 @@ function nav() {
   $('pause').textContent = paused() ? 'Resume agents' : 'Pause all agents';
 }
 
-const decisionCount = () => waiting().length + D.Lessons.filter(l => l.status === 'proposed').length;
+const openFlags = () => (D.ReviewFlags || []).filter(f => f.status === 'open');
+const decisionCount = () => waiting().length + D.Lessons.filter(l => l.status === 'proposed').length + openFlags().length;
+const flagCard = f => `<div class="card hot"><span class="tag">${esc(f.kind)}</span><b>${esc(f.booking_id)}</b>${f.issue_id ? ' · ' + esc(f.issue_id) : ''}${f.msg_id ? ' · message ' + esc(f.msg_id) : ''} <span class="note">${esc(f.status === 'open' ? 'flagged by Nora' : f.status + ' by ' + f.confirmed_by)}</span><br><b>What is wrong:</b> ${esc(f.what_wrong)}<br><span class="note"><b>Suggested fix:</b> ${esc(f.suggested_fix)}</span>${f.status === 'open' ? `<div class="btns"><button class="b go" data-fl="confirm" data-id="${esc(f.flag_id)}">Confirm mistake (adds a lesson)</button><button class="b" data-fl="dismiss" data-id="${esc(f.flag_id)}">Not a mistake</button>${f.issue_id ? `<button class="b" data-fl="reopen" data-id="${esc(f.flag_id)}">Reopen case</button>` : ''}<button class="b" data-open="${esc(f.booking_id)}">Open guest chat</button></div>` : ''}</div>`;
 const TYPE_PRI = { safety: 0, refund: 1, repair: 1, relocation: 1, deposit: 2, discount: 3, price: 3 };
 function precedent(a) {
   const old = D.Approvals.filter(x => x.type === a.type && x.status !== 'waiting' && x.approval_id !== a.approval_id);
@@ -205,6 +207,7 @@ function decisions() {
   return `<h2>Decisions for you (${decisionCount()})</h2><p class="sample">Everything the team cannot decide alone. Approve, change or reject: the employee always answers the guest afterwards, in the guest\'s language, and your note tells them what to say and becomes a lesson for next time.</p>
   ${sec('Safety, open now', em.length, em.map(i => { const b = booking(i.booking_id); return `<div class="card hot"><span class="tag">EMERGENCY</span><b>${esc(i.category)}</b> · ${esc(b ? label(b) : '')}<br><span class="note">${esc(i.issue_id)}: ${esc(i.summary)}</span><div class="btns"><button class="b" data-open="${esc(i.booking_id)}">Open guest chat</button></div></div>`; }).join(''))}
   ${sec('Money and bookings', w.length, w.map(decisionCard).join(''))}
+  ${sec('Review flags from Nora', openFlags().length, openFlags().map(flagCard).join(''))}
   ${sec('Lessons proposed by Nora', ls.length, ls.map(l => `<div class="card"><span class="tag">${esc(l.agent)}</span><b>${esc(l.rule)}</b><br><span class="note">${esc(l.evidence)}</span><div class="btns"><button class="b go" data-l="approved" data-id="${esc(l.lesson_id)}">Approve</button><button class="b" data-l="rejected" data-id="${esc(l.lesson_id)}">Reject</button></div></div>`).join(''))}
   <h3 style="margin:16px 0 6px">Decided recently</h3>${done.length ? done.map(a => `<div class="note">${esc(a.approval_id)} ${esc(a.type)} EUR ${esc(a.amount_eur)}: <b>${esc(a.status)}</b> ${esc(a.decided_at || '')}</div>`).join('') : '<p class="note">None yet.</p>'}`;
 }
@@ -376,7 +379,9 @@ function reports() {
   const R = (D.CaseReports || []).slice().reverse(), today0 = (D.CaseReports || []).filter(r => String(r.time).slice(0, 10) === String(R[0] ? R[0].time : '').slice(0, 10));
   const closed = R.filter(r => /^Closed/.test(r.outcome)).length, bad = R.filter(r => /^Problem/.test(r.quality)).length;
   const sims = (D.Lessons || []).filter(l => l.status === 'sim');
-  return `<h2>Nora: how each case was handled</h2><p class="sample">One line per case: who handled it, how long it took, how it ended, what went wrong and what Nora suggests. ${R.length} cases so far: ${closed} closed, ${R.length - closed} open, ${bad} with problems. <button class="b" id="eodrep">Daily report and stuck cases</button> <button class="b" id="fupb">Follow up silent guests</button></p>
+  return `<h2>Nora: how each case was handled</h2><p class="sample">One line per case: who handled it, how long it took, how it ended, what went wrong and what Nora suggests. ${R.length} cases so far: ${closed} closed, ${R.length - closed} open, ${bad} with problems. <button class="b" id="eodrep">Daily report and stuck cases</button> <button class="b" id="fupb">Follow up silent guests</button> <button class="b go" id="nrev">Run Nora's review now</button></p>
+  <h3 style="margin:10px 0 6px">Review flags <span class="tag">${(D.ReviewFlags || []).filter(f => f.status === 'open').length} open</span><span class="tag">${(D.ReviewFlags || []).filter(f => f.status === 'confirmed').length} confirmed</span><span class="tag">${(D.ReviewFlags || []).filter(f => f.status === 'dismissed').length} dismissed</span></h3>${(D.ReviewFlags || []).slice().reverse().slice(0, 15).map(flagCard).join('') || '<p class="note">No flags yet. Nora checks every closure by rules and samples chats for wrong answers.</p>'}
+  <h3 style="margin:10px 0 6px">Cases not closed yet</h3>${D.Issues.filter(i => i.status !== 'closed').map(i => `<div class="card"><span class="tag">${esc(i.status)}</span><b>${esc(i.issue_id)}</b> ${esc(i.category)} · ${esc(i.booking_id)}<br><span class="note">${esc(i.summary)}</span><div class="btns">${i.status === 'scheduled' ? `<button class="b" data-cj="${esc(i.issue_id)}">Fix is done</button>` : ''}<button class="b" data-cc="${esc(i.issue_id)}">Close it myself</button><button class="b" data-open="${esc(i.booking_id)}">Open guest chat</button></div></div>`).join('') || '<p class="note">None.</p>'}
   <div id="eodout" class="card" style="display:none"></div>
   ${R.slice(0, 40).map(r => `<div class="card"><span class="tag">${esc(r.case_type)}</span><span class="tag">${esc(r.handled_by)}</span><span class="tag">${esc(r.seconds)} s</span>${r.sim ? '<span class="tag">' + esc(r.sim) + '</span>' : ''} <b>${esc(r.booking_id)}</b> · ${esc(r.time)}<br><span class="note">${esc(r.outcome)}</span><br><span class="note">${/^Problem/.test(r.quality) ? '<b>' + esc(r.quality) + '</b>' : esc(r.quality)}</span><br><span class="note">Suggestion: ${esc(r.suggestion)}</span></div>`).join('') || '<p class="note">No case reports yet. Run a simulation.</p>'}
   <h3 style="margin:16px 0 6px">Notes from the simulated owner <span class="tag">${sims.length}</span></h3><p class="note">Kept apart from your approved lessons. Agents do not use them.</p>${sims.slice(-10).reverse().map(l => `<div class="note">${esc(l.agent)}: ${esc(l.rule)} <i>(${esc(l.evidence)})</i></div>`).join('')}`;
@@ -468,7 +473,7 @@ function render() {
 }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-v],[data-e],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],[data-askc],#seed,#eod,#insadd,#eodrep,#fupb'); if (!t) return;
+  const t = e.target.closest('[data-v],[data-e],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],[data-askc],#seed,#eod,#insadd,#eodrep,#fupb,#nrev,[data-fl],[data-cj],[data-cc]'); if (!t) return;
   const ds = t.dataset;
   if (ds.v) { view = ds.v; render(); }
   else if (ds.e) { const w = $('wrap'), shut = w.classList.contains('col'); if (!shut && emp === ds.e) { w.classList.add('col'); $('dvb').textContent = '◀'; } else { w.classList.remove('col'); $('dvb').textContent = '▶'; } try { localStorage.setItem('bba_col', w.classList.contains('col') ? '1' : '0'); } catch (x) {} emp = ds.e; picked = ds.e; render(); }
@@ -486,6 +491,10 @@ document.addEventListener('click', e => {
   else if (ds.askc) { askInChat(ds.askc); }
   else if (t.id === 'seed') { toast('Adding demo data…'); call('seedMore'); }
   else if (t.id === 'eodrep') { toast('Nora is counting…'); google.script.run.withSuccessHandler(r => { D = r.data; render(); const el = $('eodout'); if (el) { el.style.display = 'block'; el.innerHTML = '<b>' + esc(r.report) + '</b><br>' + (r.stuck.length ? 'Stuck or waiting (Alice):<br>' + r.stuck.map(x => esc(x)).join('<br>') : 'No stuck cases.'); } }).withFailureHandler(er => toast(er.message, true)).endOfDay(false); }
+  else if (t.id === 'nrev') { toast('Nora is reviewing…'); google.script.run.withSuccessHandler(r => { D = r.data; render(); toast('Reviewed ' + r.reviewed + ' chats, reopened ' + r.reopened.length + ' cases, ' + r.flagged.length + ' new flags.' + (r.aiError ? ' (' + r.aiError + ')' : '')); }).withFailureHandler(er => toast(er.message, true)).reviewCases(true, 3); }
+  else if (t.dataset.fl) { google.script.run.withSuccessHandler(r => { D = r; render(); toast('Done.'); }).withFailureHandler(er => toast(er.message, true)).flagAction(t.dataset.id, t.dataset.fl); }
+  else if (t.dataset.cj) { google.script.run.withSuccessHandler(r => { D = r; render(); toast('Fix marked done. The case now waits for the guest.'); }).withFailureHandler(er => toast(er.message, true)).completeJob(t.dataset.cj); }
+  else if (t.dataset.cc) { google.script.run.withSuccessHandler(r => { D = r; render(); toast('Closed.'); }).withFailureHandler(er => toast(er.message, true)).guestConfirmed(t.dataset.cc); }
   else if (t.id === 'fupb') { google.script.run.withSuccessHandler(r => { D = r.data; render(); toast(r.followed.length ? 'Follow-up sent on ' + r.followed.join(', ') : 'No silent guest needs a follow-up yet.'); }).withFailureHandler(er => toast(er.message, true)).followUpSilent(); }
   else if (t.id === 'eod') { toast('Alice is writing…'); google.script.run.withSuccessHandler(r => { D = r.data; $('eodtxt') && ($('eodtxt').textContent = r.summary); speak(r.summary, 'Alice'); }).withFailureHandler(er => toast(er.message, true)).endOfDay(true); }
   else if (t.id === 'insadd') call('addInstruction', $('insag').value, $('instxt').value);
