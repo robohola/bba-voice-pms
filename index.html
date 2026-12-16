@@ -796,7 +796,7 @@ function resume() { setTimeout(() => { if (micOn && !speaking && !busy) { try { 
 
 $('send').onclick = () => { const tx = $('txt').value.trim(); if (!tx) return; const r = route(tx); $('txt').value = ''; ask(r.agent, r.text, r.routed ? r : null); };
 $('txt').addEventListener('keydown', e => { if (e.key === 'Enter') $('send').click(); });
-$('pause').onclick = () => call('setPaused', !paused());
+$('pause').onclick = () => { const f = !paused(), r = D.Settings.find(x => x.key === 'agents_paused'); if (r) r.value = f ? 'TRUE' : 'FALSE'; render(); toast(f ? 'Pausing all agents…' : 'Resuming agents…'); call('setPaused', f); };
 google.script.run.withSuccessHandler(r => { D = r; render(); })
   .withFailureHandler(e => { $('main').textContent = 'Could not load the Sheet: ' + (e.message || e); }).getAll();
 
