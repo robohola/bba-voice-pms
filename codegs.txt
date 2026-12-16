@@ -94,11 +94,17 @@ function nextId_(sh, prefix, width) {
   return prefix + ('0000' + n).slice(-width);
 }
 
+var HEAD_ = {};
+function cacheDrop_(n) { try { CacheService.getScriptCache().remove('ga_' + n); } catch (e) {} }
+function memoEdit_(fn) { if (!MEMO_) return; const o = JSON.parse(MEMO_); fn(o); MEMO_ = JSON.stringify(o); }
 function append_(name, obj) {
   const sh = ss_().getSheetByName(name);
-  const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
-  sh.appendRow(head.map(function (h) { return obj[h] === undefined ? '' : obj[h]; }));
-  dropTab_(name);
+  const head = HEAD_[name] || (HEAD_[name] = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0]);
+  const row = head.map(function (h) { return obj[h] === undefined ? '' : obj[h]; });
+  sh.appendRow(row);
+  cacheDrop_(name);
+  const o2 = {}; head.forEach(function (h, i) { o2[h] = fmt_(row[i]); });
+  memoEdit_(function (o) { (o[name] = o[name] || []).push(o2); });
 }
 
 function patch_(name, keyCol, key, patch) {
@@ -108,11 +114,11 @@ function patch_(name, keyCol, key, patch) {
   const k = head.indexOf(keyCol);
   for (let r = 1; r < vals.length; r++) {
     if (String(vals[r][k]) === String(key)) {
-      Object.keys(patch).forEach(function (h) {
-        const c = head.indexOf(h);
-        if (c >= 0) sh.getRange(r + 1, c + 1).setValue(patch[h]);
-        dropTab_(name);
-      });
+      const row = vals[r].slice();
+      Object.keys(patch).forEach(function (h) { const c = head.indexOf(h); if (c >= 0) row[c] = patch[h]; });
+      sh.getRange(r + 1, 1, 1, head.length).setValues([row]);
+      cacheDrop_(name);
+      memoEdit_(function (o) { (o[name] || []).forEach(function (x) { if (String(x[keyCol]) === String(key)) Object.keys(patch).forEach(function (h) { if (head.indexOf(h) >= 0) x[h] = patch[h]; }); }); });
       return true;
     }
   }
