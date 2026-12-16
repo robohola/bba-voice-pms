@@ -393,7 +393,7 @@ function simulate() {
   <div class="note">Cases run today: ${esc(D.simRuns || 0)} of ${esc(S('sim_daily_runs') || 8)} allowed per day.</div></div>
   <div class="grid">${Object.keys(SIMS).map(k => `<div class="card"><h3>${esc(SIMS[k][0])}</h3>${esc(SIMS[k][1])}<div class="btns"><button class="b go" data-run="${k}">Run (${SIMS[k][2]} AI call${SIMS[k][2] > 1 ? 's' : ''})</button></div></div>`).join('')}</div>
   <div class="card" style="margin-top:14px"><h3>Simulated date and data</h3><div class="btns" style="margin:0"><button class="b" data-day="-1">Day −1</button><button class="b" data-day="1">Day +1</button><button class="b" id="seed">${D.Rates.length ? 'Demo data loaded' : 'Load full demo data (more stays, rate plans, reviews)'}</button></div>
-  <div class="note" style="margin-top:6px">AI so far: ${calls} calls, about $${cost.toFixed(4)} (estimate). Daily cap ${esc(S('daily_call_cap') || 60)} calls, $${esc(S('daily_spend_cap_usd') || 1)}.</div></div>`;
+  <div class="note" style="margin-top:6px">AI today: ${D.usage ? D.usage.calls + ' of ' + D.usage.capCalls + ' calls, about $' + D.usage.usd.toFixed(3) + ' of $' + D.usage.capUsd : '?'}. All time: ${calls} calls, about $${cost.toFixed(4)} (estimate). Old daily cap ${esc(S('daily_call_cap') || 60)} calls, $${esc(S('daily_spend_cap_usd') || 1)}.</div></div>`;
 }
 
 const V = {

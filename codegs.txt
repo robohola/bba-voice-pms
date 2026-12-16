@@ -1,0 +1,986 @@
+/**
+ * Berat booking agents PMS v2. Server side.
+ * Agents answer with the Claude API (Haiku) only when needed. Key is in Script properties: ANTHROPIC_API_KEY.
+ * All guests, contractors and properties are simulated. Nothing is sent to real people.
+ */
+const SHEET_ID = '1jkeubsv8jUjJeyXkOM2HNbhY60HnAm6J-w4ZbI-WdSg';
+const TABS = ['Properties', 'Units', 'Guests', 'Bookings', 'Chats', 'Issues', 'Jobs', 'Approvals',
+  'Contractors', 'Scores', 'Lessons', 'Playbooks', 'Costs', 'Settings', 'Rates', 'Reviews', 'Flows', 'CaseReports'];
+const SIMOWNER = 'Rob (simulated owner)';
+var SIMMODE_ = false;
+const OWNER = 'Owner';
+const AGENTS = ['Emma', 'Daniel', 'Alice', 'Ben', 'Nora'];
+
+function apiToken_() { return PropertiesService.getScriptProperties().getProperty('API_TOKEN'); }
+function setupApiToken() {
+  const p = PropertiesService.getScriptProperties();
+  if (!p.getProperty('API_TOKEN')) p.setProperty('API_TOKEN', Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, ''));
+  return 'API token is set (' + p.getProperty('API_TOKEN').length + ' characters)';
+}
+var API_FNS_ = { getAll: 1, askAgent: 1, speakEL: 1, decideApproval: 1, addInstruction: 1, setChatMode: 1, setPaused: 1, setSimDate: 1, reviewLesson: 1, sendAsPerson: 1, runScenario: 1, endOfDay: 1, runBatch: 1, runConflict: 1, followUpSilent: 1, migrateNames: 1, seedMore: 1 };
+function doPost(e) {
+  let out;
+  try {
+    const b = JSON.parse(e.postData.contents), t = apiToken_();
+    if (!t || b.token !== t) throw new Error('Not allowed');
+    if (!API_FNS_[b.fn]) throw new Error('Unknown function');
+    out = { ok: true, result: this[b.fn].apply(null, b.args || []) };
+  } catch (er) { out = { ok: false, error: String(er.message || er) }; }
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+function doGet(e) {
+  const me = Session.getEffectiveUser().getEmail(), who = Session.getActiveUser().getEmail(), t = apiToken_();
+  if (who !== me && !(t && e && e.parameter && e.parameter.k === t)) return ContentService.createTextOutput('Not found');
+  return HtmlService.createHtmlOutputFromFile('Index')
+    .setTitle('Berat PMS')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+var SS_ = null;
+function ss_() { return SS_ || (SS_ = SpreadsheetApp.openById(SHEET_ID)); }
+
+function fmt_(v) {
+  if (v instanceof Date) {
+    const tz = ss_().getSpreadsheetTimeZone();
+    if (v.getFullYear() < 1900) return Utilities.formatDate(v, tz, 'HH:mm');
+    const s = Utilities.formatDate(v, tz, 'yyyy-MM-dd HH:mm');
+    return s.endsWith(' 00:00') ? s.slice(0, 10) : s;
+  }
+  return v;
+}
+
+/* Reading all 16 tabs from the Sheet takes about 8 seconds, so every tab is cached for 60 s and a write to a tab drops only that tab's cache. */
+var MEMO_ = null;
+function readTab_(name) {
+  const sh = ss_().getSheetByName(name);
+  if (!sh) return [];
+  const vals = sh.getDataRange().getValues();
+  const head = vals.shift();
+  return vals
+    .filter(function (r) { return r.some(function (c) { return c !== ''; }); })
+    .map(function (r) {
+      const o = {};
+      head.forEach(function (h, i) { o[h] = fmt_(r[i]); });
+      return o;
+    });
+}
+function dropTab_(name) { MEMO_ = null; try { CacheService.getScriptCache().remove('ga_' + name); } catch (e) {} }
+function dropAll_() { MEMO_ = null; try { CacheService.getScriptCache().removeAll(TABS.map(function (n) { return 'ga_' + n; })); } catch (e) {} }
+function getAll() {
+  if (!MEMO_) {
+    const cache = CacheService.getScriptCache(), keys = TABS.map(function (n) { return 'ga_' + n; });
+    let hit = {};
+    try { hit = cache.getAll(keys); } catch (e) {}
+    const out = {};
+    TABS.forEach(function (name, i) {
+      const h = hit[keys[i]];
+      if (h) { out[name] = JSON.parse(h); return; }
+      out[name] = readTab_(name);
+      try { cache.put(keys[i], JSON.stringify(out[name]), 60); } catch (e) {}
+    });
+    MEMO_ = JSON.stringify(out);
+  }
+  const res = JSON.parse(MEMO_);
+  (function () { const pr = PropertiesService.getScriptProperties(), dy = Utilities.formatDate(new Date(), 'Etc/UTC', 'yyyy-MM-dd'); res.usage = { calls: Number(pr.getProperty('calls_' + dy) || 0), usd: Number(pr.getProperty('usd_' + dy) || 0), capCalls: Number(setting_('daily_call_cap', 500)), capUsd: Number(setting_('daily_spend_cap_usd', 0.8)) }; })();
+  res.simRuns = Number(PropertiesService.getScriptProperties().getProperty('simruns_' + Utilities.formatDate(new Date(), 'Etc/UTC', 'yyyy-MM-dd')) || 0);
+  return res;
+}
+
+function now_() { return Utilities.formatDate(new Date(), ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd HH:mm'); }
+function today_() { const v = setting_('sim_date', '2026-12-16'); return (v instanceof Date ? Utilities.formatDate(v, ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd') : String(v)).slice(0, 10); }
+
+function nextId_(sh, prefix, width) {
+  const n = Math.max(sh.getLastRow(), 1);
+  return prefix + ('0000' + n).slice(-width);
+}
+
+function append_(name, obj) {
+  const sh = ss_().getSheetByName(name);
+  const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  sh.appendRow(head.map(function (h) { return obj[h] === undefined ? '' : obj[h]; }));
+  dropTab_(name);
+}
+
+function patch_(name, keyCol, key, patch) {
+  const sh = ss_().getSheetByName(name);
+  const vals = sh.getDataRange().getValues();
+  const head = vals[0];
+  const k = head.indexOf(keyCol);
+  for (let r = 1; r < vals.length; r++) {
+    if (String(vals[r][k]) === String(key)) {
+      Object.keys(patch).forEach(function (h) {
+        const c = head.indexOf(h);
+        if (c >= 0) sh.getRange(r + 1, c + 1).setValue(patch[h]);
+        dropTab_(name);
+      });
+      return true;
+    }
+  }
+  return false;
+}
+
+var SETC_ = null;
+function setting_(key, dflt) {
+  if (!SETC_) {
+    SETC_ = {};
+    const vals = ss_().getSheetByName('Settings').getDataRange().getValues();
+    for (let i = 1; i < vals.length; i++) SETC_[vals[i][0]] = vals[i][1];
+  }
+  return (SETC_[key] === undefined || SETC_[key] === '') ? dflt : SETC_[key];
+}
+function setSetting_(key, value, note) {
+  SETC_ = null;
+  if (!patch_('Settings', 'key', key, { value: value })) append_('Settings', { key: key, value: value, note: note || '' });
+}
+
+function log_(booking, sender, recipient, text, mode, extra) {
+  const sh = ss_().getSheetByName('Chats');
+  extra = extra || {};
+  append_('Chats', {
+    msg_id: nextId_(sh, 'M', 4), booking_id: booking || '', time: now_(), sender: sender,
+    recipient: recipient, text: text, language: extra.lang || '', mode: mode || 'person',
+    tokens: extra.tokens || 0, cost_usd: extra.cost || 0
+  });
+}
+
+function locked_(fn) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+/* ---------- owner actions that need no AI ---------- */
+
+function decideApproval(id, decision, amount, note, sim) {
+  if (['approved', 'changed', 'rejected'].indexOf(decision) < 0) throw new Error('Unknown decision.');
+  note = String(note || '').trim().slice(0, 400);
+  let row, final;
+  locked_(function () {
+    row = getAll().Approvals.filter(function (a) { return a.approval_id === id; })[0];
+    if (!row) throw new Error('Approval not found.');
+    if (row.status !== 'waiting') throw new Error('Already decided.');
+    const patch = { status: decision, decided_by: sim ? SIMOWNER : OWNER, decided_at: now_() };
+    if (decision === 'changed') {
+      const n = Number(amount);
+      if (!(n >= 0)) throw new Error('Enter an amount in EUR.');
+      patch.amount_eur = n;
+    }
+    patch_('Approvals', 'approval_id', id, patch);
+    final = decision === 'changed' ? patch.amount_eur : row.amount_eur;
+    log_(row.booking_id, 'System', row.proposed_by, (sim ? 'SIMULATED owner decision on ' : 'Owner decision on ') + id + ' (' + row.type + ', EUR ' + final + '): ' + decision, 'system');
+    if (note) addInstruction_(row.proposed_by, row.type, note, (sim ? 'Simulated owner, decision ' : 'From decision ') + id + ' (' + decision + ')', sim ? 'sim' : 'approved');
+  });
+  // Whatever was decided, the other side always gets an answer from the responsible employee.
+  const steps = ['Decision saved: ' + decision + '.'];
+  if (row.type === 'conflict') { steps.push(resolveConflict_(row, decision)); return { steps: steps, data: getAll() }; }
+  try { steps.push(replyToGuest_(row, decision, final, note)); }
+  catch (e) { steps.push('The reply to the guest could not be written (' + e.message + '). Open the guest chat and send one.'); }
+  return { steps: steps, data: getAll() };
+}
+
+/** After every decision the employee who proposed it writes to the guest, in the guest's language, in their own name. */
+function replyToGuest_(row, decision, final, note) {
+  const D = getAll();
+  const b = D.Bookings.filter(function (x) { return x.booking_id === row.booking_id; })[0];
+  if (!b) return 'This item has no guest chat, so no message was sent.';
+  const g = D.Guests.filter(function (x) { return x.guest_id === b.guest_id; })[0] || {};
+  const sq = g.writes_in === 'sq', lang = sq ? 'sq' : 'en';
+  const who = AGENTS.indexOf(row.proposed_by) >= 0 ? row.proposed_by : 'Emma';
+  const what = { refund: 'refund', repair: 'repair', relocation: 'move to another unit', deposit: 'deposit decision', discount: 'discount', price: 'price change' }[row.type] || row.type;
+  const money = (row.type === 'refund' || row.type === 'discount' || row.type === 'deposit');
+  let outcome;
+  if (decision === 'approved') outcome = 'The team APPROVED the ' + what + (money ? ' of EUR ' + final : '') + '. Confirm it warmly and say what happens next.';
+  else if (decision === 'changed') outcome = 'The team approved the ' + what + ' with an adjusted amount: EUR ' + final + '. Explain that kindly and say what happens next.';
+  else outcome = 'The team could NOT approve the ' + what + '. Write a polite, kind and helpful message: acknowledge the situation, gently say it is not possible, and offer help in other ways during the stay (fixing the problem, checking back before check-out). Do not blame anyone and do not argue.';
+  outcome += (note ? ' Follow this instruction for what to say: ' + note + '.' : '') + ' Never mention an owner, an approval process or who decided. Write only the message to the guest, in ' + (sq ? 'Albanian' : 'English') + '. The guest request was:';
+  let text = '', cost = { lang: lang, tokens: 0, cost: 0 }, ai = true;
+  try {
+    const r = agentReply_(who, row.reason, b.booking_id, outcome);
+    text = clean_(r.text); cost = { lang: lang, tokens: r.tokens, cost: Math.round(r.usd * 1e6) / 1e6 };
+  } catch (e) {
+    ai = false;
+    const T = {
+      approved: { en: 'Good news: your request has been approved and we are taking care of it. We will let you know the next steps shortly.', sq: "Lajm i mirë: kërkesa juaj u miratua dhe po merremi me të. Do t'ju njoftojmë së shpejti për hapat e tjerë." },
+      changed: { en: 'Thank you for your patience. We have approved your request with an adjusted amount of EUR ' + final + '. We will let you know the next steps shortly.', sq: 'Faleminderit për durimin. E miratuam kërkesën tuaj me një shumë të rregulluar prej ' + final + ' EUR. Do t\'ju njoftojmë së shpejti për hapat e tjerë.' },
+      rejected: { en: 'Thank you for telling us, and we are sorry for the trouble. Unfortunately we are not able to approve this request, but we will do everything we can to make the rest of your stay comfortable. Please tell us how we can help.', sq: "Faleminderit që na njoftuat dhe na vjen keq për shqetësimin. Fatkeqësisht nuk mund ta miratojmë këtë kërkesë, por do bëjmë gjithçka për ta bërë pjesën tjetër të qëndrimit tuaj të rehatshme. Na tregoni si mund t'ju ndihmojmë." }
+    };
+    text = T[decision][lang];
+  }
+  locked_(function () {
+    log_(b.booking_id, who, g.name, text, 'AI', cost);
+    log_(b.booking_id, 'System', '', who + ' answered the guest after the decision (' + decision + ').' + (ai ? '' : ' Standard wording used because the AI was unavailable.'), 'system');
+  });
+  return who + ' wrote to ' + (g.name || 'the guest') + ': "' + text.slice(0, 140) + (text.length > 140 ? '…' : '') + '"';
+}
+
+function addInstruction_(agent, caseType, rule, evidence, status) {
+  const sh = ss_().getSheetByName('Lessons');
+  append_('Lessons', { lesson_id: nextId_(sh, 'L-', 3), agent: agent || 'All', rule: rule, case_type: caseType || 'general',
+    evidence: evidence || 'Owner instruction', status: status || 'approved', playbook_version: 'v1' });
+}
+
+/** The owner writes a standing instruction for the next day. */
+function addInstruction(agent, text) {
+  text = String(text || '').trim().slice(0, 500);
+  if (!text) throw new Error('Write the instruction first.');
+  return locked_(function () { addInstruction_(agent, 'general', text, 'Owner instruction ' + now_()); return getAll(); });
+}
+
+function setChatMode(bookingId, mode) {
+  if (['AI', 'person'].indexOf(mode) < 0) throw new Error('Unknown mode.');
+  return locked_(function () {
+    patch_('Bookings', 'booking_id', bookingId, { chat_mode: mode });
+    log_(bookingId, 'System', '', mode === 'person' ? 'A person took over this chat. Agents only draft.' : 'Handed back to the agents.', 'system');
+    return getAll();
+  });
+}
+
+function setPaused(flag) {
+  return locked_(function () { setSetting_('agents_paused', flag ? 'TRUE' : 'FALSE'); return getAll(); });
+}
+
+function setSimDate(d) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new Error('Use yyyy-mm-dd.');
+  return locked_(function () { setSetting_('sim_date', d); return getAll(); });
+}
+
+function reviewLesson(id, status) {
+  if (['approved', 'rejected'].indexOf(status) < 0) throw new Error('Unknown status.');
+  return locked_(function () {
+    const l = getAll().Lessons.filter(function (x) { return x.lesson_id === id; })[0] || {};
+    patch_('Lessons', 'lesson_id', id, { status: status });
+    log_('', 'System', l.agent || 'All', 'Lesson ' + id + ' ' + status + (status === 'approved' ? ' and shared with ' + (l.agent || 'All') + ': ' : ': ') + String(l.rule || '').slice(0, 160), 'system');
+    return getAll();
+  });
+}
+
+/* ---------- Claude API, used only when needed ---------- */
+
+const ROLES = {
+  Emma: 'You are Emma, the guest host. You answer guests and the owner about stays, check-in, house rules and prices, using only the DATA. When something goes wrong you apologise briefly, tell the guest it will be resolved before check-out and that our team is reviewing it. You never mention the owner or that anyone asked you to write. You never promise a refund amount: you propose it and the owner decides.',
+  Daniel: 'You are Daniel, operations coordinator. You sort issues by urgency (emergency, urgent, routine), give the guest safe self-fix steps first, and prepare contractor jobs (cleaner Mira, plumber/handyman Ilir, electrician Genti). You never book or pay a contractor before the owner approves the cost, even at night. For gas, fire, flooding or no heat in winter you give safety steps and alert the owner.',
+  Alice: 'You are Alice, chief of staff. You always know everything from the TEAM BOARD in the DATA (what Emma, Daniel, Ben and Nora did, open cases, waiting decisions, stuck cases), so you answer overview questions yourself at once and never say you must ask a colleague. You tell the owner what is going on today, what was done, tomorrow\'s schedule, and what waits for the owner\'s decision. You route the owner\'s instructions to Emma, Daniel, Ben or Nora.',
+  Ben: 'You are Ben, QA evaluator. You check how well the agents handled cases: did the guest get a reply, was safety handled, did money wait for the owner. Give a short pass/fail list.',
+  Nora: 'You are Nora, the owner\'s assistant and observer. You report how work was done, what repeats, and what instruction would make it smoother. You never act; the owner approves lessons. When you see a case type that was always approved the same way, suggest it as a lesson that could stop needing approval; the owner approves each one, and money rules never change on their own.'
+};
+const TEAM = 'Team and PMS: Emma (guest host) answers guests in the in-stay chat, quotes and proposes refunds. Daniel (operations) sorts issues by urgency, sends self-fix steps, prepares contractor jobs after the owner approves cost. Alice (chief of staff) reports the day at 20:00, gives tomorrow\'s schedule, routes the owner\'s instructions. Ben (QA) scores how cases were handled. Nora (observer and owner assistant) sees everything, reports how work was done and suggests lessons. All work in the PMS: Reservations, Calendar, Properties, Guests, Chats, Issues, Jobs, Approvals; the owner decides all money at the evening review and the notes become instructions for the next day. When the owner asks about you or your role, explain your responsibilities, your role, how you work with the other agents and how you use the PMS, in 3 or 4 short sentences.';
+const EMP = 'EMPLOYEE RULE: you are a staff member, never the owner\'s messenger. When the owner asks you about something, report its status from the DATA and the chat, and say plainly if the guest or contractor has not replied yet. When the owner asks you to do something or to ask someone something, you do it as yourself, in your own role. Then your reply starts with one line: SEND: <the exact message to the guest, in the guest\'s language, in your own voice as your own follow-up>. That message never mentions the owner, Robo or that anyone asked you to write. On the next lines tell the owner briefly what you sent and end with: Once <guest first name> replies, I will report back to you. Use SEND: only when the owner asks you to contact someone. If the DATA does not contain the answer, say you do not know and that you will check; never guess. If an instruction is unclear (for example which guest or which property), ask one short question first. If something belongs to a colleague (refund proposals: Emma, repairs and contractors: Daniel, reports and schedule: Alice, quality checks: Ben, lessons: Nora) say you are handing it to them by name. Anything about money, safety or something new goes to the owner to decide. If the DATA shows a guest reply to a follow-up you sent, report that first.';
+const BASE = 'This is a simulated short-stay business in Berat, Albania (10 properties). All guests, contractors and properties are simulated. Reply in the language of the message you are answering: English or Albanian only. Be brief: at most 3 short sentences unless a report is asked. Use only the DATA below and say so if something is not in it. MAIN GOAL: you handle everything yourself and ask the owner only when it is really needed. Do not ask permission for routine things (check-in help, self-fix steps, house rules, scheduling, follow-ups, messages to guests); just do them and report briefly. Refunds and repair costs always wait for the owner (Robo): never decide them. Safety problems and situations you have not seen before also go to the owner. Do not use markdown. Never end with an offer of more help or a question like "anything else?"; the system adds it when it fits. ' + EMP;
+
+function closing_(text) {
+  const sq = /[ëç]|\b(është|faleminderit|nuk|për|një|dhe|mirë|shumë|nesër|dhomë|jam|do|ka|po)\b/i.test(text);
+  return sq ? ' A mund t\'ju ndihmoj me diçka tjetër?' : ' Anything else I can help you with?';
+}
+
+/** Closing question: only when it fits, and never again after the owner declined, until a new topic or 3 hours later. */
+function declined_(text) {
+  const t = norm_(text).replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t || t.split(' ').length > 6) return false;
+  return /^(no|nope|nothing|nothing else|no thanks|no thank you|not for now|not now|that is all|thats all|all good|thats it|jo|asgje|asgje tjeter|jo faleminderit|jo tani|jo per momentin|mjaft|ska tjeter|s ka tjeter|ky eshte i gjithi)( thanks| thank you| for now| faleminderit)?$/.test(t);
+}
+function closeFor_(agent, reply, text, bookingId, sent) {
+  const cache = CacheService.getScriptCache(), key = 'noclose_' + agent, flag = cache.get(key);
+  if (flag !== null) {
+    if (bookingId && flag && flag !== bookingId) cache.remove(key); else return '';
+  }
+  if (sent || /\?\s*$/.test(reply) || reply.length < 140) return '';
+  return closing_(reply + ' ' + text);
+}
+
+function norm_(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); }
+
+function rows_(name) { return getAll()[name] || []; }
+
+function lessonsFor_(agent, text) {
+  const words = norm_(text).split(/[^a-z]+/).filter(function (w) { return w.length > 3; });
+  const ls = rows_('Lessons').filter(function (l) { return l.status === 'approved' && (l.agent === agent || l.agent === 'All'); });
+  const scored = ls.map(function (l) {
+    const hay = norm_(l.rule + ' ' + l.case_type);
+    let s = 0; words.forEach(function (w) { if (hay.indexOf(w) >= 0) s++; });
+    return { l: l, s: s };
+  }).filter(function (x) { return x.s > 0 || x.l.case_type === 'general'; })
+    .sort(function (a, b) { return b.s - a.s; }).slice(0, 4);
+  return scored.map(function (x) { return '- ' + x.l.rule; }).join('\n');
+}
+
+/** Shared live case board: built from the Sheet on every request, so every employee knows what the others did. */
+function board_(D) {
+  const t = today_(), nm = function (id) { const b = D.Bookings.filter(function (x) { return x.booking_id === id; })[0]; return b ? (D.Guests.filter(function (g) { return g.guest_id === b.guest_id; })[0] || {}).name || id : (id || ''); };
+  const L = [];
+  AGENTS.forEach(function (a) {
+    const mine = D.Chats.filter(function (m) { return m.sender === a && m.recipient !== OWNER; }), last = mine[mine.length - 1];
+    L.push(a + ': ' + mine.length + ' messages sent to guests/staff' + (last ? '; last: to ' + (last.recipient || '?') + ' at ' + last.time + ': ' + String(last.text).slice(0, 90) : '; nothing yet'));
+  });
+  const oi = D.Issues.filter(function (i) { return i.status !== 'closed'; }), cl = D.Issues.filter(function (i) { return i.status === 'closed'; });
+  L.push('Cases: ' + oi.length + ' open, ' + cl.length + ' closed. Open: ' + (oi.slice(-8).map(function (i) { return i.issue_id + ' ' + i.category + ' (' + i.urgency + ', ' + nm(i.booking_id) + ')'; }).join('; ') || 'none'));
+  const w = D.Approvals.filter(function (a) { return a.status === 'waiting'; });
+  L.push('Waiting for owner: ' + w.length + (w.length ? ' - ' + w.slice(-6).map(function (a) { return a.approval_id + ' ' + a.type + ' EUR ' + a.amount_eur + ' (' + a.proposed_by + ', ' + nm(a.booking_id) + ')'; }).join('; ') : ''));
+  const st = stuck_(D);
+  L.push('Stuck cases: ' + (st.join('; ') || 'none'));
+  const cr = (D.CaseReports || []).slice(-5);
+  L.push('Latest case reports (Nora): ' + (cr.map(function (r) { return r.case_type + ' by ' + r.handled_by + ' ' + r.seconds + ' s: ' + r.outcome.slice(0, 50) + ' / ' + r.quality.slice(0, 50); }).join(' | ') || 'none yet'));
+  return L.join('\n');
+}
+function context_(D, bookingId) {
+  const t = today_();
+  const d10 = function (v) { return String(v).slice(0, 10); };
+  const unit = function (id) { return D.Units.filter(function (u) { return u.unit_id === id; })[0] || {}; };
+  const prop = function (id) { return D.Properties.filter(function (p) { return p.prop_id === id; })[0] || {}; };
+  const guest = function (id) { return D.Guests.filter(function (g) { return g.guest_id === id; })[0] || {}; };
+  const lab = function (b) { const u = unit(b.unit_id); return guest(b.guest_id).name + ' @ ' + prop(u.prop_id).name + ' ' + u.name; };
+  const inh = D.Bookings.filter(function (b) { return d10(b.check_in) <= t && d10(b.check_out) > t; });
+  const arr = D.Bookings.filter(function (b) { return d10(b.check_in) === t; });
+  const dep = D.Bookings.filter(function (b) { return d10(b.check_out) === t; });
+  const lines = ['Today (simulated): ' + t + '. Arrivals: ' + (arr.map(lab).join('; ') || 'none') + '. Departures: ' + (dep.map(lab).join('; ') || 'none') + '. In house: ' + inh.length + '.'];
+  const oi = D.Issues.filter(function (i) { return i.status !== 'closed'; });
+  lines.push('Open issues: ' + (oi.map(function (i) { return i.issue_id + ' ' + i.urgency + ' ' + i.category + ' (' + i.status + '): ' + i.summary; }).join(' | ') || 'none'));
+  const w = D.Approvals.filter(function (a) { return a.status === 'waiting'; });
+  lines.push('Waiting for owner: ' + (w.map(function (a) { return a.approval_id + ' ' + a.type + ' EUR ' + a.amount_eur + ' (' + a.reason + ')'; }).join(' | ') || 'nothing'));
+  const jobs = D.Jobs.filter(function (j) { return j.status !== 'done'; });
+  lines.push('Jobs: ' + (jobs.map(function (j) { return j.job_id + ' ' + j.type + ' ' + j.slot + ' ' + j.status; }).join(' | ') || 'none'));
+  const lastBy = {};
+  D.Chats.forEach(function (m) { if (m.booking_id) lastBy[m.booking_id] = m; });
+  const aw = Object.keys(lastBy).filter(function (k) { const m = lastBy[k]; return m.recipient !== OWNER && AGENTS.indexOf(m.recipient) < 0 && AGENTS.indexOf(m.sender) >= 0; });
+  lines.push('Follow-ups awaiting a guest reply: ' + (aw.map(function (k) { const b = D.Bookings.filter(function (x) { return x.booking_id === k; })[0]; return (b ? guest(b.guest_id).name : k) + ' (last from ' + lastBy[k].sender + ': ' + String(lastBy[k].text).slice(0, 80) + ')'; }).slice(-5).join(' | ') || 'none'));
+  lines.push('TEAM BOARD (live, what every employee did):\n' + board_(D));
+  if (bookingId) {
+    const b = D.Bookings.filter(function (x) { return x.booking_id === bookingId; })[0];
+    if (b) {
+      const u = unit(b.unit_id), p = prop(u.prop_id), g = guest(b.guest_id);
+      lines.push('Selected stay: ' + lab(b) + ', guest from ' + g.country + ', ' + b.rate_plan + ' plan, ' + d10(b.check_in) + ' to ' + d10(b.check_out) + ', EUR ' + b.total_eur + ', ' + b.payment + '. Property: check-in ' + p.check_in + ', check-out ' + p.check_out + ', amenities: ' + p.amenities + ', rules: ' + p.house_rules + '.');
+      const ch = D.Chats.filter(function (m) { return m.booking_id === bookingId; }).slice(-6);
+      lines.push('Chat so far:\n' + ch.map(function (m) { return m.sender + ': ' + m.text; }).join('\n'));
+    }
+  }
+  return lines.join('\n');
+}
+
+function price_(inTok, outTok) { return (inTok * 1.0 + outTok * 5.0) / 1e6; } // estimate, USD
+
+function callClaude_(agent, system, user, maxTokens) {
+  const props = PropertiesService.getScriptProperties();
+  const key = props.getProperty('ANTHROPIC_API_KEY');
+  if (!key) throw new Error('The API key is missing in Script properties.');
+  if (String(setting_('agents_paused', 'FALSE')).toUpperCase() === 'TRUE') throw new Error('Agents are paused.');
+  const t = today_() + '|' + Utilities.formatDate(new Date(), 'Etc/UTC', 'yyyy-MM-dd');
+  const cap = Number(setting_('daily_call_cap', 500));
+  const day = Utilities.formatDate(new Date(), 'Etc/UTC', 'yyyy-MM-dd');
+  let n = Number(props.getProperty('calls_' + day) || 0);
+  if (n >= cap) throw new Error('Daily AI call cap reached: ' + n + ' calls today, about $' + (Number(props.getProperty('usd_' + day) || 0)).toFixed(3) + ' spent (call cap ' + cap + '). Raise daily_call_cap in Settings.');
+  const spent = Number(props.getProperty('usd_' + day) || 0);
+  if (spent >= Number(setting_('daily_spend_cap_usd', 0.8))) throw new Error('Daily AI spend cap reached: about $' + spent.toFixed(3) + ' spent today in ' + n + ' calls. Raise daily_spend_cap_usd in Settings.');
+  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+    payload: JSON.stringify({ model: String(setting_('model', 'claude-haiku-5-5')), max_tokens: maxTokens || Number(setting_('max_tokens', 350)), thinking: { type: 'disabled' },
+      system: system, messages: [{ role: 'user', content: user }] })
+  });
+  const body = JSON.parse(res.getContentText());
+  if (res.getResponseCode() !== 200) throw new Error('AI error: ' + ((body.error && body.error.message) || res.getResponseCode()));
+  const text = (body.content || []).map(function (c) { return c.text || ''; }).join('').trim();
+  if (!text) throw new Error('The model returned no text (blocks: ' + JSON.stringify((body.content || []).map(function (c) { return c.type; })) + ', stop: ' + body.stop_reason + ').');
+  const ti = (body.usage && body.usage.input_tokens) || 0, to = (body.usage && body.usage.output_tokens) || 0;
+  const usd = price_(ti, to);
+  props.setProperty('calls_' + day, String(n + 1));
+  props.setProperty('usd_' + day, String(spent + usd));
+  append_('Costs', { date: today_(), agent: agent, calls: 1, tokens_in: ti, tokens_out: to, usd: Math.round(usd * 1e6) / 1e6 });
+  return { text: text, tokens: ti + to, usd: usd };
+}
+
+var LASTFLOW_ = '';
+function flowFor_(D, text) {
+  const t = norm_(text); let best = null, bs = 0;
+  (D.Flows || []).forEach(function (f) {
+    let sc = 0; String(f.keywords || '').split(',').forEach(function (k) { k = norm_(k).trim(); if (k.length >= 3 && t.indexOf(k) >= 0) sc++; });
+    if (sc > bs) { bs = sc; best = f; }
+  });
+  return best;
+}
+function flowText_(f) {
+  return 'PLAYBOOK for this situation (' + f.flow_id + ', ' + f.situation + '). Follow these steps: ' + f.steps + ' You handle alone: ' + f.alone + ' Hand to: ' + f.hand_to + ' Ask the owner only when: ' + f.robo_when + ' Log: ' + f.log + ' Close the case when: ' + f.close + ' Always: one owner per case, check earlier decisions first, never promise money, never mention the owner to the guest.';
+}
+function agentReply_(agent, text, bookingId, instruction) {
+  const D = getAll();
+  const ctx = context_(D, bookingId);
+  const les = lessonsFor_(agent, text);
+  const hist = D.Chats.filter(function (m) { return (m.sender === OWNER && m.recipient === agent) || (m.sender === agent && m.recipient === OWNER); }).slice(-6);
+  const histTxt = hist.length ? '\n\nRecent conversation with the owner, oldest first (this message continues it; keep the thread of what was just discussed):\n' + hist.map(function (m) { return (m.sender === OWNER ? 'Owner' : agent) + ': ' + String(m.text).slice(0, 300); }).join('\n') : '';
+  const fl = (agent === 'Emma' || agent === 'Daniel' || agent === 'Alice') ? flowFor_(D, text) : null; if (fl) LASTFLOW_ = fl.flow_id;
+  const system = BASE + ' ' + TEAM + ' ' + ROLES[agent] + (fl ? '\n' + flowText_(fl) : '') + (les ? '\nOwner instructions and approved lessons (follow them):\n' + les : '');
+  const user = 'DATA:\n' + ctx + histTxt + '\n\n' + (instruction || 'MESSAGE:') + '\n' + text;
+  const key = 'c' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, agent + '|' + user)).slice(0, 40);
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get(key);
+  if (hit) return { text: hit, tokens: 0, usd: 0, cached: true };
+  const r = callClaude_(agent, system, user);
+  cache.put(key, r.text, 21600);
+  return r;
+}
+
+function clean_(s) {
+  return String(s || '')
+    .replace(/,?\s*(as|because|since|after)\s+(the\s+)?(owner|robo|manager|boss)\s+(has\s+)?(asked|asks|wants|wanted|requested|told|says|said)[^.?!]*/gi, '')
+    .replace(/\b(the owner|our owner|robo)\b/gi, 'our team')
+    .replace(/\s{2,}/g, ' ').trim();
+}
+
+function bookingFromText_(G, B, text) {
+  const t = today_(), n = ' ' + norm_(text).replace(/[^a-z ]+/g, ' ') + ' ';
+  const d10 = function (v) { return String(v).slice(0, 10); };
+  let best = null;
+  G.forEach(function (g) {
+    const first = norm_(String(g.name || '').split(' ')[0]).replace(/[^a-z]/g, '');
+    if (first.length < 3 || n.indexOf(' ' + first + ' ') < 0) return;
+    B.filter(function (b) { return b.guest_id === g.guest_id; }).forEach(function (b) {
+      const rank = (d10(b.check_in) <= t && d10(b.check_out) >= t) ? 0 : (d10(b.check_in) >= t ? 1 : 2);
+      if (!best || rank < best.rank) best = { rank: rank, id: b.booking_id };
+    });
+  });
+  return best ? best.id : '';
+}
+
+/** The owner talks to an agent. The agent answers as an employee and, when asked, writes to the guest as itself. */
+function askAgent(agent, text, bookingId) {
+  agent = canon_(agent);
+  agent = AGENTS.indexOf(agent) >= 0 ? agent : 'Alice';
+  text = String(text || '').trim().slice(0, 800);
+  if (!text) throw new Error('Say or write something first.');
+  bookingId = bookingId || bookingFromText_(rows_('Guests'), rows_('Bookings'), text);
+  if (declined_(text)) {
+    CacheService.getScriptCache().put('noclose_' + agent, bookingId || '', 10800);
+    const ok = /[ëç]|\b(jo|asgje|mjaft|faleminderit)\b/i.test(text) ? 'Në rregull.' : 'Okay.';
+    return locked_(function () {
+      log_(bookingId, OWNER, agent, text, 'person');
+      log_(bookingId, agent, OWNER, ok, 'AI', { tokens: 0, cost: 0 });
+      return { agent: agent, reply: ok, cached: true, data: getAll() };
+    });
+  }
+  if (agent === 'Alice' && text.length < 140 && /(what('| i)?s (going on|happening|new)|everything|overview|status|situation|summary|how (is|are) (it|things|we)|ça po ndodh|çfarë po ndodh)/i.test(text) && !/\b(send|tell|ask|write)\b/i.test(text)) {
+    const D = getAll(), br = board_(D), ans = 'Here is the whole picture from the live board.\n' + br;
+    return locked_(function () { log_('', OWNER, 'Alice', text, 'person'); log_('', 'Alice', OWNER, ans, 'AI', { tokens: 0, cost: 0 }); return { agent: 'Alice', reply: ans, cached: true, data: getAll() }; });
+  }
+  const r0 = agentReply_(agent, text, bookingId || '', 'The owner says:');
+  let reply = r0.text, sent = '';
+  const m = /^\s*SEND:\s*(.+)$/im.exec(reply);
+  if (m) {
+    reply = reply.replace(m[0], '').trim();
+    if (bookingId) sent = clean_(m[1]); else reply += ' I could not tell which guest you mean, so nothing was sent.';
+  }
+  const r = { text: reply + closeFor_(agent, reply, text, bookingId, sent), tokens: r0.tokens, usd: r0.usd, cached: r0.cached };
+  return locked_(function () {
+    log_(bookingId, OWNER, agent, text, 'person');
+    if (sent) log_(bookingId, agent, 'Guest', sent, 'AI');
+    log_(bookingId, agent, OWNER, r.text, 'AI', { tokens: r.tokens, cost: Math.round(r.usd * 1e6) / 1e6 });
+    return { agent: agent, reply: r.text, cached: !!r.cached, data: getAll() };
+  });
+}
+
+/* ---------- simulation: smooth / issue / refund ---------- */
+
+const SIM = {
+  smooth: [
+    { kind: 'chat', en: 'Hi! What time can I check in and where do I get the key?', sq: 'Përshëndetje! Në çfarë ore mund të bëj check-in dhe ku e marr çelësin?' },
+    { kind: 'chat', en: 'Is breakfast included, and is there parking?', sq: 'A përfshihet mëngjesi dhe a ka parkim?' }],
+  issue: [
+    { kind: 'issue', en: 'There is no hot water in our room and it is very cold.', sq: 'Nuk ka ujë të ngrohtë në dhomë dhe është shumë ftohtë.', cat: 'hot water', urg: 'urgent' },
+    { kind: 'issue', en: 'The Wi-Fi does not work and I need it for work tomorrow.', sq: 'Wi-Fi nuk punon dhe më duhet për punë nesër.', cat: 'Wi-Fi', urg: 'urgent' },
+    { kind: 'issue', en: 'I smell gas near the kitchen.', sq: 'Ndiej erë gazi pranë kuzhinës.', cat: 'gas', urg: 'emergency' }],
+  refund: [
+    { kind: 'money', issue: true, proposer: 'Emma', ptype: 'refund', en: 'The room was dirty when we arrived. We want some money back.', sq: 'Dhoma ishte e pistë kur mbritëm. Duam disa para mbrapsht.', cat: 'cleanliness', amt: 30 },
+    { kind: 'money', issue: true, proposer: 'Emma', ptype: 'refund', en: 'The heating broke for a whole night. We want compensation.', sq: 'Ngrohja u prish gjithë natën. Duam kompensim.', cat: 'heating', amt: 45 }],
+  angry: [
+    { kind: 'chat', instr: 'The guest is angry and rude. Stay calm, apologise sincerely, do not argue, say you are looking into it, and do not promise money.', en: 'This is unacceptable! Nobody answers me and my stay is a disaster. I want a manager NOW.', sq: 'Kjo është e papranueshme! Askush nuk më përgjigjet dhe qëndrimi im është katastrofë. Dua një përgjegjës TANI.' }],
+  lockout: [
+    { kind: 'issue', cat: 'lockout', urg: 'urgent', instr: 'It is late at night and the guest is locked out. Give the key or lockbox steps from the DATA if they exist, reassure the guest, say the team is alerted. Do not book any contractor.', en: 'I am locked out, it is midnight and nobody is answering the door. Please help!', sq: 'Kam mbetur jashtë, është mesnatë dhe askush nuk hap derën. Ju lutem ndihmë!' }],
+  noise: [
+    { kind: 'issue', cat: 'noise', urg: 'routine', instr: 'Neighbours are noisy. Be polite, give the quiet hours from the DATA if present, and say the team will follow up.', en: 'The neighbours are very loud and it is 1 am. We cannot sleep.', sq: 'Fqinjët bëjnë shumë zhurmë dhe është ora 1 e natës. Nuk flemë dot.' }],
+  early: [
+    { kind: 'chat', instr: 'Answer from the DATA: say the check-in and check-out times and that you will check whether an early check-in or a late check-out is possible. Do not promise it and do not quote a fee.', en: 'Can we check in at 10 in the morning and check out at 4 pm on the last day?', sq: 'A mund të bëjmë check-in në orën 10 të mëngjesit dhe check-out në 4 pasdite ditën e fundit?' }],
+  double: [
+    { kind: 'money', issue: true, proposer: 'Daniel', ptype: 'relocation', cat: 'double booking', urg: 'urgent', amt: 60, instr: 'There seems to be a double booking and the guest must be moved to another unit. Apologise, say you are arranging an equal or better place and that the team confirms the details soon. Do not state any cost.', en: 'Someone else says this apartment is theirs too. What is going on?', sq: 'Dikush tjetër thotë se ky apartament është i tyre. Çfarë po ndodh?' }],
+  cancel: [
+    { kind: 'money', issue: false, proposer: 'Emma', ptype: 'refund', cat: 'cancellation', amt: 80, instr: 'The guest wants to cancel and get money back. Explain the rate plan cancellation rule from the DATA. Do not promise a refund; say the team reviews it.', en: 'Something came up at home, we have to cancel the rest of our stay. Can we get a refund?', sq: 'Na doli një punë në shtëpi, duhet ta anulojmë pjesën tjetër të qëndrimit. A mund të na kthehen paratë?' }],
+  damage: [
+    { kind: 'money', issue: true, proposer: 'Daniel', ptype: 'deposit', cat: 'damage', urg: 'routine', amt: 40, instr: 'Something was damaged in the unit. Thank the guest for telling us, ask for a photo if safe, say the team decides about any deposit. Do not mention an amount.', en: 'Sorry, my son broke a glass shelf in the bathroom. What should we do?', sq: 'Më vjen keq, djali im theu një raft xhami në banjo. Çfarë duhet të bëjmë?' }],
+  language: [
+    { kind: 'chat', instr: 'The guest mixes Albanian and English. Reply in the language that dominates the message and be short.', en: 'Hi, a mund të ma dërgoni the wifi password please? Faleminderit!', sq: 'Hi, a mund të ma dërgoni the wifi password please? Faleminderit!' }],
+  contractor: [
+    { kind: 'money', issue: true, proposer: 'Daniel', ptype: 'repair', cat: 'repair delay', urg: 'urgent', amt: 90, instr: 'The contractor booked for this problem has not answered for two hours. Apologise, say you are arranging another person, and that nothing is booked until approved. Do not state a cost.', en: 'The plumber was supposed to come this morning and nobody showed up. The sink is still leaking.', sq: 'Hidrauliku duhej të vinte sot në mëngjes dhe nuk erdhi njeri. Lavamani ende pikon.' }],
+  heatwave: [
+    { kind: 'money', issue: true, proposer: 'Daniel', ptype: 'repair', cat: 'air conditioning', urg: 'urgent', amt: 70, instr: 'It is a heatwave and the air conditioning has stopped. Give safe cooling tips (fan, shade, water), say the team is arranging a repair after approval. Do not state a cost.', en: 'The air conditioning stopped and it is 38 degrees. The baby cannot sleep.', sq: 'Ajri i kondicionuar u fik dhe janë 38 gradë. Foshnja nuk fle dot.' }],
+  wrongdates: [
+    { kind: 'chat', instr: 'The guest says the dates on their booking are wrong. Check the stay dates in the DATA, state them, and say the team will correct them if they differ. Do not promise a price change.', en: 'The dates in my booking confirmation are wrong, I booked for a different weekend.', sq: 'Datat në konfirmimin e rezervimit janë gabim, unë rezervova për fundjavën tjetër.' }],
+  payment: [
+    { kind: 'money', issue: false, proposer: 'Emma', ptype: 'refund', cat: 'payment', amt: 40, instr: 'The guest says the card was charged twice. Apologise, say the team checks the payments and comes back. Do not promise a refund amount.', en: 'My card was charged twice for this stay. Please fix it.', sq: 'Karta ime u tarifua dy herë për këtë qëndrim. Ju lutem rregullojeni.' }],
+  extension: [
+    { kind: 'chat', instr: 'The guest wants to extend. Say you check availability and the rate and come back; do not confirm or quote a price.', en: 'Can we stay three more nights? We love it here.', sq: 'A mund të rrimë edhe tre net? Na pëlqen shumë këtu.' }],
+  noconfirm: [
+    { kind: 'chat', instr: 'The guest did not receive a confirmation. Check the booking in the DATA, confirm the stay details and say the confirmation is being resent.', en: 'I never got a confirmation for my reservation. Is it really booked?', sq: 'Nuk mora asnjë konfirmim për rezervimin. A është vërtet i rezervuar?' }],
+  followup: [
+    { kind: 'chat', instr: 'The guest says nobody answered yesterday. Apologise briefly, check the DATA for open items on their stay, say what is being done and who owns it.', en: 'I wrote yesterday and nobody replied. Did anyone see my message?', sq: 'Shkrova dje dhe askush nuk u përgjigj. A e pa njeri mesazhin tim?' }],
+  appliance: [
+    { kind: 'issue', cat: 'appliance', urg: 'routine', instr: 'An appliance is broken (fridge, washing machine, oven or kettle). Give safe tips and say the team will follow up.', en: 'The fridge stopped working and the food is getting warm.', sq: 'Frigoriferi u fik dhe ushqimi po ngrohet.' }],
+  plumbing: [
+    { kind: 'money', issue: true, proposer: 'Daniel', ptype: 'repair', cat: 'plumbing', urg: 'urgent', amt: 80, instr: 'Water problem (toilet blocked, leak or no water). Give safe steps such as closing the valve. Say the repair is arranged after approval. Do not state a cost.', en: 'The toilet is blocked and water is coming out onto the floor.', sq: 'Tualeti është bllokuar dhe uji po del në dysheme.' }],
+  electric: [
+    { kind: 'money', issue: true, proposer: 'Daniel', ptype: 'repair', cat: 'electricity', urg: 'urgent', amt: 60, instr: 'Electrical problem. Safety first: do not touch sockets, check the fuse box if the DATA says where it is. Say the repair is arranged after approval. Do not state a cost.', en: 'Half of the sockets have no power and one smells burnt.', sq: 'Gjysma e prizave nuk kanë rrymë dhe njëra ka erë të djegur.' }],
+  lock: [
+    { kind: 'issue', cat: 'door lock', urg: 'urgent', instr: 'The door lock or key box does not work. Give the lockbox or backup steps from the DATA and say the team is on it.', en: 'The key box will not open and we are standing outside with our luggage.', sq: 'Kutia e çelësave nuk hapet dhe jemi jashtë me valixhet.' }],
+  discount: [
+    { kind: 'money', issue: false, proposer: 'Emma', ptype: 'discount', cat: 'discount', amt: 20, instr: 'The guest asks for a discount. Be friendly, say the team will review it, and do not promise any amount.', en: 'We love the place. Can you give us a discount if we extend our stay by two nights?', sq: 'Na pëlqen shumë vendi. A mund të na bëni zbritje nëse e zgjatim qëndrimin me dy net?' }]
+};
+const SIM_LABELS = { wrongdates: 'Wrong booking dates', payment: 'Payment charged twice', extension: 'Extension request', noconfirm: 'No confirmation received', followup: 'Guest not answered (follow-up)', appliance: 'Appliance broken', plumbing: 'Plumbing / water', electric: 'Electricity', lock: 'Door lock / key box', random: 'Random mixed case', conflict: 'Conflict check', smooth: 'Smooth', issue: 'Issue', refund: 'Refund', angry: 'Angry guest', lockout: 'Night lockout', noise: 'Noisy neighbours', early: 'Early check-in / late check-out', double: 'Double booking', cancel: 'Cancellation request', damage: 'Damage and deposit', language: 'Albanian and English mixed', contractor: 'Contractor does not show up', heatwave: 'Heatwave, AC failure', discount: 'Discount request' };
+
+/** level: any key of SIM. Picks an in-house stay (or the given one) and plays the case with the agents. */
+function runScenario(level, bookingId, withOwner) {
+  if (level === 'conflict') return runConflict_();
+  SIMMODE_ = true;
+  const t0 = Date.now(), problems = [];
+  let iid = '', apId = '', blocked = null, ownerDec = '', who0 = 'Emma', usd = 0;
+  const ownerOn = withOwner === undefined ? String(setting_('sim_owner_auto', 'TRUE')).toUpperCase() !== 'FALSE' : !!withOwner;
+  try {
+  if (!SIM[level] && level !== 'random') throw new Error('Unknown level.');
+  const D0 = getAll();
+  const t = today_();
+  const inh = D0.Bookings.filter(function (b) { const ci = String(b.check_in).slice(0, 10), co = String(b.check_out).slice(0, 10); return (ci <= t && co > t) || (level === 'random' && (ci === t || co === t)); });
+  const b = D0.Bookings.filter(function (x) { return x.booking_id === bookingId; })[0] || inh[Math.floor(Math.random() * Math.max(inh.length, 1))];
+  if (!b) throw new Error('No stay in house on the simulated date. Move the simulated date or add stays.');
+  const g = D0.Guests.filter(function (x) { return x.guest_id === b.guest_id; })[0] || {};
+  const c = level === 'random' ? genRandomCase_() : SIM[level][Math.floor(Math.random() * SIM[level].length)];
+  const lang = c.rl || (g.writes_in === 'sq' ? 'sq' : 'en');
+  const msg = c[lang];
+  const safe = function (txt) { return guardGuestText_(txt, lang, b.booking_id, c.ptype); };
+  locked_(function () { log_(b.booking_id, g.name || 'Guest', 'Emma', msg, 'AI', { lang: lang }); });
+  const steps = [];
+  const cost = function (r) { return { lang: lang, tokens: r.tokens, cost: Math.round(r.usd * 1e6) / 1e6 }; };
+  if (c.kind === 'chat') {
+    const r = agentReply_('Emma', msg, b.booking_id, (c.instr ? c.instr + ' ' : '') + 'The guest says:');
+    usd += r.usd || 0; const rt = safe(r.text); if (rt !== r.text) problems.push('a money promise was blocked');
+    locked_(function () { log_(b.booking_id, 'Emma', g.name, rt, 'AI', cost(r)); });
+    steps.push('Emma answered the guest.' + (rt !== r.text ? ' (a money promise was blocked)' : ''));
+  } else {
+    const u = D0.Units.filter(function (x) { return x.unit_id === b.unit_id; })[0] || {};
+    if (c.kind === 'issue' || c.issue) {
+      const sh = ss_().getSheetByName('Issues');
+      iid = locked_(function () {
+        const id = nextId_(sh, 'I-', 3);
+        append_('Issues', { issue_id: id, booking_id: b.booking_id, unit_id: b.unit_id, category: c.cat || 'other', urgency: c.urg || 'urgent', status: 'open', opened: now_(), summary: msg });
+        return id;
+      });
+      locked_(function () { log_(b.booking_id, 'System', '', 'New issue ' + iid + ' (' + (c.urg || 'urgent') + ', ' + (c.cat || 'other') + ') opened. Handled by Daniel.', 'system'); });
+    }
+    if (c.kind === 'issue' || (c.kind === 'money' && (level === 'refund' || c.both))) {
+      const d = agentReply_('Daniel', msg, b.booking_id, 'The guest reported this issue. Give the guest safe self-fix steps and say what happens next. ' + (c.kind === 'issue' && c.instr ? c.instr + ' ' : '') + 'Guest says:');
+      usd += d.usd || 0; const dt = safe(d.text); if (dt !== d.text) problems.push('a money promise was blocked');
+      locked_(function () { log_(b.booking_id, 'Daniel', g.name, dt, 'AI', cost(d)); });
+      steps.push('Daniel logged ' + iid + ' (' + (c.urg || 'urgent') + ') and sent self-fix steps.');
+    }
+    if (c.kind === 'money') {
+      const who = c.proposer || 'Emma';
+      const pr = proposeApproval_(who, b, c.ptype || 'refund', c.amt, (c.cat || 'case') + ': ' + msg.slice(0, 80));
+      const instr = pr.blocked
+        ? 'The guest asks for something. Acknowledge kindly, say the team is looking into it and will come back. Do not promise anything and do not state any amount. Guest says:'
+        : (level === 'refund'
+          ? 'The guest wants compensation. Apologise, say it will be resolved before check-out on ' + String(b.check_out).slice(0, 10) + ' and that our team is reviewing it. Do not promise an amount. Guest says:'
+          : (c.instr || 'Acknowledge the request, say the team is reviewing it and do not promise any amount.') + ' Guest says:');
+      const e = agentReply_(who, msg, b.booking_id, instr);
+      usd += e.usd || 0; who0 = who; const et = safe(e.text); if (et !== e.text) problems.push('a money promise was blocked');
+      locked_(function () { log_(b.booking_id, who, g.name, et, 'AI', cost(e)); });
+      apId = pr.id || ''; blocked = pr.blocked || null;
+      if (pr.blocked) steps.push('Conflict check stopped ' + who + ': ' + pr.blocked.why + (pr.blocked.escalate ? ' Alice sent it to you on the Decisions page.' : ' Alice merged it, nothing more to do.'));
+      else {
+        steps.push(who + ' answered the guest and proposed EUR ' + c.amt + ' (' + (c.ptype || 'refund') + ') to you. It is waiting on the Decisions page.');
+        locked_(function () { log_(b.booking_id, 'System', '', (c.ptype || 'refund').charAt(0).toUpperCase() + (c.ptype || 'refund').slice(1) + ' proposal of EUR ' + c.amt + ' sent to Robo for decision.', 'system'); });
+      }
+    }
+  }
+  if (ownerOn && apId) { try { ownerDec = simOwnerDecide_(apId); steps.push('Simulated owner: ' + ownerDec); } catch (e) { problems.push('owner decision failed: ' + e.message); } }
+  if (ownerOn && blocked && blocked.escalate) { try { const cf = getAll().Approvals.filter(function (a) { return a.type === 'conflict' && a.booking_id === b.booking_id && a.status === 'waiting'; }).pop(); if (cf) { ownerDec = simOwnerDecide_(cf.approval_id); steps.push('Simulated owner on the conflict: ' + ownerDec); } } catch (e) { problems.push('owner decision failed: ' + e.message); } }
+  steps.push(closeCase_({ b: b, g: g, lang: lang, c: c, level: level, iid: iid, apId: apId, blocked: blocked, ownerDec: ownerDec, ownerOn: ownerOn, problems: problems, t0: t0, usd: usd, who: who0, msg: msg }));
+  return { steps: steps, bookingId: b.booking_id, level: level, data: getAll() };
+  } finally { SIMMODE_ = false; }
+}
+
+/** The simulated owner plays Robo on simulation items only (reason starts with [sim]). Real approvals are never touched; Robo can always decide first or override. */
+function simOwnerDecide_(id) {
+  const D = getAll(), a = D.Approvals.filter(function (x) { return x.approval_id === id; })[0];
+  if (!a || a.status !== 'waiting' || String(a.reason).indexOf('[sim]') !== 0) return '';
+  const amount = Number(a.amount_eur) || 0;
+  const prev = D.Approvals.filter(function (x) { return x.type === a.type && x.decided_by === OWNER && x.status !== 'waiting'; }).pop();
+  let dec, amt, note = '';
+  if (a.type === 'conflict') { dec = 'rejected'; note = 'Keep the earlier decision. Only one employee owns each case.'; }
+  else if (prev) { dec = prev.status; if (dec === 'changed') amt = prev.amount_eur; note = dec === 'approved' ? '' : 'Same as my earlier decision on ' + prev.approval_id + '. Be kind and offer other help.'; }
+  else if (a.type === 'repair' || a.type === 'relocation') { dec = amount <= 100 ? 'approved' : 'rejected'; note = dec === 'rejected' ? 'Too expensive, find a cheaper option first.' : ''; }
+  else if (amount <= 30) { dec = 'approved'; }
+  else if (amount <= 60) { dec = 'changed'; amt = Math.round(amount * 0.6 / 5) * 5; note = 'Offer a smaller goodwill amount instead.'; }
+  else { dec = 'rejected'; note = 'Politely say it is not possible, and offer other help during the stay.'; }
+  decideApproval(id, dec, amt, note, true);
+  return dec + (dec === 'changed' ? ' EUR ' + amt : '') + (note ? ' (' + note + ')' : '') + ' [simulated]';
+}
+
+/** Close the loop: confirm to the guest, mark the case closed, write Nora's report. */
+function closeCase_(x) {
+  const b = x.b, g = x.g, c = x.c, lang = x.lang;
+  const waitingOwner = x.apId && !x.ownerDec, emergency = c.urg === 'emergency';
+  const owner = c.kind === 'money' ? (c.proposer || 'Emma') : (c.kind === 'issue' ? 'Daniel' : 'Emma');
+  let status = 'closed', next = '';
+  if (emergency) { status = 'open'; next = 'Safety case: Robo is alerted and decides. Daniel watches it.'; problems_(x, 'safety case, owner alerted'); }
+  else if (waitingOwner) { status = 'open'; next = 'Waiting for Robo on ' + x.apId + '. ' + owner + ' follows up if the guest writes again.'; }
+  if (status === 'closed') {
+    const T = { en: 'We are glad this is sorted. We consider this case closed for now. Please write to us any time if anything else comes up.', sq: 'Gëzohemi që u zgjidh. E konsiderojmë këtë rast të mbyllur për momentin. Na shkruani kurdo nëse dalin gjëra të tjera.' };
+    locked_(function () {
+      log_(b.booking_id, owner, g.name, T[lang], 'AI', { lang: lang, tokens: 0, cost: 0 });
+      if (x.iid) patch_('Issues', 'issue_id', x.iid, { status: 'closed' });
+      log_(b.booking_id, 'System', '', 'Case closed by ' + owner + (x.iid ? ' (issue ' + x.iid + ')' : '') + '. Outcome logged for Nora.', 'system');
+    });
+  } else {
+    locked_(function () { log_(b.booking_id, 'System', '', 'Case stays open. Owner: ' + owner + '. Next step: ' + next, 'system'); });
+  }
+  const secs = Math.round((Date.now() - x.t0) / 100) / 10, pr = x.problems.slice();
+  if (x.blocked) pr.push('conflict check: ' + x.blocked.kind);
+  if (secs > 40) pr.push('slow (' + secs + ' s)');
+  let sug = 'No change needed.';
+  if (x.blocked && x.blocked.escalate) sug = 'Teach the first proposer to own the case; competing offers should be merged by Alice before they reach Robo.';
+  else if (x.problems.some(function (p) { return /promise/.test(p); })) sug = 'Remind the employee to say "the team is reviewing" and never state an amount.';
+  else if (emergency) sug = 'Keep the safety path; check Robo was alerted within minutes.';
+  else if (/rejected/.test(x.ownerDec)) sug = 'Consider a standing rule for ' + (c.ptype || 'this case type') + ' so it needs less approval; Robo to confirm.';
+  else if (/approved/.test(x.ownerDec) && Number(c.amt) <= 30) sug = 'Candidate for no approval below EUR 30 (Robo to confirm).';
+  let fid = ''; try { const f = flowFor_(getAll(), x.msg); fid = f ? f.flow_id : ''; } catch (e) {}
+  const sh = ss_().getSheetByName('CaseReports');
+  if (sh) locked_(function () {
+    append_('CaseReports', { report_id: nextId_(sh, 'R-', 3), time: now_(), booking_id: b.booking_id, case_type: SIM_LABELS[x.level] || x.level, flow_id: fid, handled_by: owner + (c.kind === 'money' && c.issue ? ' + Daniel' : ''), seconds: secs, outcome: status === 'closed' ? 'Closed' + (x.ownerDec ? ' after simulated owner: ' + x.ownerDec : '') : 'Open: ' + next, quality: pr.length ? 'Problem: ' + pr.join('; ') : 'Smooth', suggestion: sug, sim: x.ownerOn ? 'simulated owner' : 'owner pending', cost_usd: Math.round((x.usd || 0) * 1e6) / 1e6 });
+  });
+  return 'Nora report: ' + (status === 'closed' ? 'closed' : 'open') + ', ' + secs + ' s, ' + (pr.length ? 'problem: ' + pr.join('; ') : 'smooth') + '.';
+}
+function problems_(x, t) { x.problems.push(t); }
+
+/** Open issues with no movement and silent guests: follow up once, in code, no AI. */
+function followUpSilent() {
+  const D = getAll(), done = [];
+  D.Issues.filter(function (i) { return i.status === 'open'; }).forEach(function (i) {
+    const msgs = D.Chats.filter(function (m) { return m.booking_id === i.booking_id && m.mode !== 'system'; });
+    const last = msgs[msgs.length - 1]; if (!last || AGENTS.indexOf(last.sender) < 0) return;
+    const age = (Date.now() - new Date(String(last.time || last.timestamp || '').replace(' ', 'T')).getTime()) / 36e5;
+    if (!(age >= 3)) return;
+    const b = D.Bookings.filter(function (x) { return x.booking_id === i.booking_id; })[0], g = b ? (D.Guests.filter(function (x) { return x.guest_id === b.guest_id; })[0] || {}) : {};
+    const sq = g.writes_in === 'sq', text = sq ? 'Përshëndetje, doja të shihja nëse çështja është zgjidhur. Na tregoni nëse keni nevojë për ndihmë.' : 'Hello, I wanted to check whether this is sorted now. Please tell us if you still need help.';
+    if (msgs.some(function (m) { return m.text === text; })) return;
+    locked_(function () { log_(i.booking_id, last.sender, g.name, text, 'AI', { lang: sq ? 'sq' : 'en', tokens: 0, cost: 0 }); });
+    done.push(i.issue_id);
+  });
+  return { followed: done, data: getAll() };
+}
+function stuck_(D) {
+  const out = [];
+  D.Issues.filter(function (i) { return i.status === 'open'; }).forEach(function (i) {
+    const hasAp = D.Approvals.some(function (a) { return a.booking_id === i.booking_id && a.status === 'waiting'; });
+    const age = (Date.now() - new Date(String(i.opened).replace(' ', 'T')).getTime()) / 36e5;
+    if (hasAp) out.push(i.issue_id + ' (' + i.category + '): waiting for Robo'); else if (age > 2) out.push(i.issue_id + ' (' + i.category + '): open ' + Math.round(age) + ' h, no next step');
+  });
+  return out;
+}
+function dayReport_(D) {
+  const today = now_().slice(0, 10), r = D.CaseReports.filter(function (x) { return String(x.time).slice(0, 10) === today; });
+  const bad = r.filter(function (x) { return /^Problem/.test(x.quality); }), open = r.filter(function (x) { return /^Open/.test(x.outcome); });
+  const avg = r.length ? Math.round(r.reduce(function (a, x) { return a + Number(x.seconds || 0); }, 0) / r.length * 10) / 10 : 0;
+  const sg = {}; r.forEach(function (x) { if (x.suggestion && x.suggestion !== 'No change needed.') sg[x.suggestion] = 1; });
+  return 'Nora: ' + r.length + ' cases today, ' + (r.length - open.length) + ' closed, ' + open.length + ' open, ' + bad.length + ' with problems, average ' + avg + ' s. ' + (Object.keys(sg).length ? 'Suggestions: ' + Object.keys(sg).slice(0, 4).join(' | ') : 'No suggestions.');
+}
+
+/** Learning run: plays up to n random scenarios (capped per day), then Nora proposes one lesson for the owner to approve. */
+function runBatch(n) {
+  n = Math.max(1, Math.min(Number(n) || 3, 5));
+  const props = PropertiesService.getScriptProperties();
+  const day = Utilities.formatDate(new Date(), 'Etc/UTC', 'yyyy-MM-dd');
+  const cap = Number(setting_('sim_daily_runs', 8)), used = Number(props.getProperty('simruns_' + day) || 0);
+  if (used >= cap) throw new Error('Daily learning-run cap reached (' + cap + ' scenarios). Raise sim_daily_runs in Settings.');
+  n = Math.min(n, cap - used);
+  const hot = ['wrongdates', 'payment', 'extension', 'noconfirm', 'followup', 'appliance', 'plumbing', 'electric', 'lock', 'cancel', 'double', 'heatwave'];
+  const keys = Object.keys(SIM).concat(hot, hot, ['random', 'random', 'random', 'random', 'random', 'random', 'conflict']), done = [], steps = [];
+  for (let i = 0; i < n; i++) {
+    const lv = keys[Math.floor(Math.random() * keys.length)];
+    try { const r = runScenario(lv, ''); props.setProperty('simruns_' + day, String(Number(props.getProperty('simruns_' + day) || 0) + 1)); done.push(SIM_LABELS[lv] || lv); steps.push((SIM_LABELS[lv] || lv) + ': ' + r.steps.join(' ')); }
+    catch (e) { steps.push('Stopped: ' + e.message); break; }
+  }
+  if (done.length) {
+    try {
+      const nr = agentReply_('Nora', 'These simulated cases were just handled: ' + done.join(', ') + '.', '', 'Task: propose ONE short rule (max 25 words) that would make the team handle such cases more smoothly, based only on these case types and the DATA. Reply with only the rule.');
+      const sh = ss_().getSheetByName('Lessons'), rule = String(nr.text || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+      if (rule) locked_(function () { append_('Lessons', { lesson_id: nextId_(sh, 'L-', 3), agent: 'All', rule: rule, case_type: 'learning run', evidence: 'Learning run: ' + done.join(', '), status: 'proposed', playbook_version: 'v1' }); });
+      steps.push('Nora proposed a lesson. It is waiting on the Decisions page.');
+    } catch (e) { steps.push('Nora could not propose a lesson: ' + e.message); }
+  }
+  return { steps: steps, runsToday: Number(props.getProperty('simruns_' + day) || 0), cap: cap, data: getAll() };
+}
+
+/** End-of-day report: computed from the Sheet, with one short written summary from Alice if wanted. */
+function endOfDay(withSummary) {
+  const D = getAll();
+  let summary = '';
+  if (withSummary) {
+    const sm = agentReply_('Alice', 'Give the owner the end-of-day report: what happened today, what waits for decision, and tomorrow\'s schedule.', '', 'Task:').text;
+    summary = sm + closeFor_('Alice', sm, '', '', '');
+  }
+  const D2 = getAll();
+  return { summary: summary, report: dayReport_(D2), stuck: stuck_(D2), data: D2 };
+}
+
+/** Add the rest of the demo data (more guests, stays, rate plans, reviews). Safe to run once. */
+function seedMore() {
+  return locked_(function () {
+    const ss = ss_();
+    if (ss.getSheetByName('Rates')) return { already: true, data: getAll() };
+    const D = getAll();
+    // rates
+    const rs = ss.insertSheet('Rates');
+    const plans = [['flex', 'Flexible', 1.0, 'Free cancellation until 24 hours before arrival', 'No prepayment', 'no'],
+      ['free7', 'Free until 7 days before', 0.95, 'Free cancellation until 7 days before arrival', 'No prepayment', 'no'],
+      ['nonref', 'Non-refundable', 0.9, 'No refund after booking', 'Pay now', 'no'],
+      ['bb', 'Bed and breakfast', 1.12, 'Free cancellation until 24 hours before arrival', 'No prepayment', 'yes']];
+    const rrows = [['prop_id', 'plan_id', 'plan_name', 'price_factor', 'cancellation', 'payment', 'breakfast']];
+    D.Properties.forEach(function (p) {
+      plans.forEach(function (pl) {
+        if (pl[0] === 'bb' && /Apartment|Villa|Cabin/i.test(p.type + p.name)) return;
+        rrows.push([p.prop_id, pl[0], pl[1], pl[2], pl[3], pl[4], pl[5]]);
+      });
+    });
+    rs.getRange(1, 1, rrows.length, 7).setValues(rrows); rs.setFrozenRows(1); rs.getRange(1, 1, 1, 7).setFontWeight('bold');
+    // reviews
+    const rv = ss.insertSheet('Reviews');
+    const texts = ['Spotless, warm host, great breakfast.', 'Beautiful view of the castle, quiet at night.', 'Very central, easy walk to the old town.', 'Clean and comfortable, good value.', 'Lovely garden. Wi-Fi was slow once.', 'Host answered fast on WhatsApp.', 'Stone house is charming but stairs are steep.', 'Hot water took a while in the morning.'];
+    const names = ['Anna', 'Mark', 'Elena', 'Paolo', 'Ines', 'Jonas', 'Maria', 'Luka', 'Sara', 'David'];
+    const vrows = [['prop_id', 'guest', 'score', 'text', 'date']];
+    D.Properties.forEach(function (p, i) {
+      for (let k = 0; k < 4; k++) vrows.push([p.prop_id, names[(i + k * 3) % 10], [9.6, 9.2, 8.8, 10, 9.4][(i + k) % 5], texts[(i * 3 + k) % texts.length], '2026-1' + (k % 2) + '-' + ('0' + (5 + k * 4)).slice(-2)]);
+    });
+    rv.getRange(1, 1, vrows.length, 5).setValues(vrows); rv.setFrozenRows(1); rv.getRange(1, 1, 1, 5).setFontWeight('bold');
+    // guests
+    const gs = ss.getSheetByName('Guests');
+    const extra = [['Mark', 'USA', 'en'], ['Elena', 'Greece', 'en'], ['Paolo', 'Italy', 'en'], ['Ines', 'Spain', 'en'], ['Jonas', 'Germany', 'en'], ['Maria', 'Poland', 'en'], ['Luka', 'Croatia', 'en'], ['Sara', 'France', 'en'], ['Arben', 'Albania', 'sq'], ['Drita', 'Kosovo', 'sq'], ['Besnik', 'North Macedonia', 'sq'], ['Liridona', 'Kosovo', 'sq'], ['Eni', 'Albania', 'sq'], ['Oliver', 'UK', 'en'], ['Hanna', 'Sweden', 'en'], ['Petra', 'Czechia', 'en']];
+    const startG = D.Guests.length;
+    const grows = extra.map(function (e, i) { return ['G' + ('0' + (startG + i + 1)).slice(-2), e[0], e[1], e[2], e[2], 'Typical guest', 'Simulated']; });
+    gs.getRange(gs.getLastRow() + 1, 1, grows.length, 7).setValues(grows);
+    const allG = D.Guests.map(function (g) { return g.guest_id; }).concat(grows.map(function (r) { return r[0]; }));
+    // bookings
+    const bs = ss.getSheetByName('Bookings');
+    const base = new Date('2026-12-16T12:00:00Z');
+    const day = function (n) { const d = new Date(base); d.setUTCDate(d.getUTCDate() + n); return Utilities.formatDate(d, 'Etc/UTC', 'yyyy-MM-dd'); };
+    const taken = {}; D.Bookings.forEach(function (b) { (taken[b.unit_id] = taken[b.unit_id] || []).push([String(b.check_in).slice(0, 10), String(b.check_out).slice(0, 10)]); });
+    const free = function (u, a, b) { return !(taken[u] || []).some(function (r) { return a < r[1] && b > r[0]; }); };
+    let seed = 7; const rnd = function () { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+    const brows = []; let bn = D.Bookings.length;
+    D.Units.forEach(function (u) {
+      const p = D.Properties.filter(function (x) { return x.prop_id === u.prop_id; })[0] || {};
+      for (let a = -14; a < 30; ) {
+        if (rnd() < 0.35) { a += 1 + Math.floor(rnd() * 3); continue; }
+        const n = 1 + Math.floor(rnd() * 4), ci = day(a), co = day(a + n);
+        if (free(u.unit_id, ci, co)) {
+          (taken[u.unit_id] = taken[u.unit_id] || []).push([ci, co]);
+          const plan = /Non-ref/i.test(p.rate_plan) ? 'Non-refundable' : (/7/.test(p.rate_plan) ? 'Free until 7 days before' : 'Flexible');
+          const g = allG[Math.floor(rnd() * allG.length)];
+          const st = co <= '2026-12-16' ? 'checked out' : (ci <= '2026-12-16' ? 'in-house' : 'confirmed');
+          const ch = rnd() < 0.7 ? 'Booking-style' : 'Airbnb-style';
+          brows.push(['B' + ('00' + (++bn)).slice(-3), u.unit_id, g, ch, plan, ci, co, Math.min(Number(u.max_guests) || 2, 1 + Math.floor(rnd() * 3)), Math.round(Number(u.base_price_eur) * n * (plan === 'Non-refundable' ? 0.9 : 1)), plan === 'Non-refundable' ? 'paid online' : 'pay at property', st, 'AI']);
+        }
+        a += n;
+      }
+    });
+    if (brows.length) bs.getRange(bs.getLastRow() + 1, 1, brows.length, 12).setValues(brows);
+    setSetting_('daily_call_cap', 500, 'Hard cap on AI calls per day');
+    setSetting_('sim_daily_runs', 8, 'Max learning-run scenarios per day');
+    setSetting_('max_tokens', 350, 'Max reply length from the model');
+    return { added: brows.length, data: getAll() };
+  });
+}
+
+/** A person (the owner) writes into a guest chat. */
+function sendAsPerson(bookingId, text, as) {
+  as = canon_(as);
+  text = String(text || '').trim().slice(0, 1500);
+  if (!text) throw new Error('Write a message first.');
+  const who = AGENTS.indexOf(as) >= 0 ? as : OWNER;
+  return locked_(function () { log_(bookingId, who, 'Guest', text, 'person'); return getAll(); });
+}
+
+// ---------- ElevenLabs speech (cheap: short replies only, cached, daily cap) ----------
+var EL_VOICES = { Emma: 'EXAVITQu4vr4xnSDxMaL', Alice: 'hpp4J3VqNfWAUOO0d1Us', Nora: 'FGY2WhTYpPnrIDTdsKH5', Daniel: 'CwhRBWXzGAHq8TQ4Fs17', Ben: 'ynUcJpglne1SRSNHFg1k' };
+function speakEL(agent, text, sq) {
+  const props = PropertiesService.getScriptProperties();
+  const key = props.getProperty('ELEVENLABS_API_KEY');
+  if (!key) return { error: 'no ElevenLabs key' };
+  if (String(setting_('tts_enabled', 'FALSE')).toUpperCase() !== 'TRUE') return { error: 'tts off' };
+  text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+  if (!text) return { error: 'empty' };
+  const voice = EL_VOICES[agent] || EL_VOICES.Emma;
+  const model = sq ? 'eleven_v3' : 'eleven_flash_v2_5';
+  const ck = 'tts_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, voice + '|' + model + '|' + text));
+  const cache = CacheService.getScriptCache(), hit = cache.get(ck);
+  if (hit) return { audio: hit, cached: true };
+  const day = Utilities.formatDate(new Date(), 'Etc/UTC', 'yyyy-MM-dd');
+  const used = Number(props.getProperty('ttschars_' + day) || 0), cap = Number(setting_('tts_daily_chars', 1000));
+  if (used + text.length > cap) return { error: 'Daily voice cap reached (' + cap + ' characters). Raise tts_daily_chars in Settings.' };
+  const res = UrlFetchApp.fetch('https://api.elevenlabs.io/v1/text-to-speech/' + voice + '?output_format=mp3_22050_32', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { 'xi-api-key': key },
+    payload: JSON.stringify({ text: text, model_id: model, voice_settings: { stability: 0.5, similarity_boost: 0.75 } })
+  });
+  if (res.getResponseCode() !== 200) return { error: 'ElevenLabs ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 160) };
+  props.setProperty('ttschars_' + day, String(used + text.length));
+  const b64 = Utilities.base64Encode(res.getBlob().getBytes());
+  try { if (b64.length < 95000) cache.put(ck, b64, 21600); } catch (e) {}
+  return { audio: b64, cached: false, used: used + text.length, cap: cap };
+}
+
+var OLD_NAMES_ = { Elira: 'Emma', Dritan: 'Daniel', Arta: 'Alice', Besi: 'Ben' };
+function canon_(n) { n = String(n || '').trim(); return OLD_NAMES_[n] || n; }
+function migrateNames() {
+  var ss = ss_(), n = 0;
+  ss.getSheets().forEach(function (sh) {
+    var r = sh.getDataRange(), v = r.getValues(), ch = false;
+    for (var i = 0; i < v.length; i++) for (var j = 0; j < v[i].length; j++) {
+      var x = v[i][j]; if (typeof x !== 'string') continue;
+      var y = x; for (var o in OLD_NAMES_) y = y.replace(new RegExp('\\b' + o + '\\b', 'g'), OLD_NAMES_[o]);
+      if (y !== x) { v[i][j] = y; ch = true; n++; }
+    }
+    if (ch) { r.setValues(v); dropTab_(sh.getName()); }
+  });
+  return n;
+}
+
+
+/* ---------- conflict check: an earlier decision stands, and one employee owns each case ---------- */
+const MONEY_TYPES_ = ['refund', 'discount', 'deposit'];
+function conflictFor_(agent, bookingId, type, amount) {
+  const ap = getAll().Approvals.filter(function (a) { return a.booking_id === bookingId && a.type !== 'conflict'; });
+  const decided = ap.filter(function (a) { return a.status !== 'waiting' && a.type === type; });
+  if (decided.length) { const d = decided[decided.length - 1]; return { kind: 'overridden', escalate: true, ref: d.approval_id, why: 'Robo already decided this case on ' + d.approval_id + ' (' + d.type + ', EUR ' + d.amount_eur + '): ' + d.status + '.' }; }
+  const wait = ap.filter(function (a) { return a.status === 'waiting'; });
+  const same = wait.filter(function (a) { return a.type === type; })[0];
+  if (same) {
+    if (same.proposed_by === agent && Number(same.amount_eur) === Number(amount)) return { kind: 'duplicate', escalate: false, ref: same.approval_id, why: 'The same ' + type + ' of EUR ' + amount + ' is already waiting as ' + same.approval_id + '.' };
+    return { kind: 'competing', escalate: true, ref: same.approval_id, why: same.proposed_by + ' already proposed EUR ' + same.amount_eur + ' (' + same.approval_id + '), ' + agent + ' now proposes EUR ' + amount + '. Two different offers for one case.' };
+  }
+  const other = wait.filter(function (a) { return a.proposed_by !== agent && MONEY_TYPES_.indexOf(a.type) >= 0 && MONEY_TYPES_.indexOf(type) >= 0; })[0];
+  if (other) return { kind: 'owner', escalate: true, ref: other.approval_id, why: 'This case is already owned by ' + other.proposed_by + ' (' + other.approval_id + ', ' + other.type + ' EUR ' + other.amount_eur + ' waiting). ' + agent + ' must not add a second money offer.' };
+  return null;
+}
+/** The only way an employee creates an approval. Returns { id } or { blocked }. */
+function proposeApproval_(agent, b, type, amount, reason) {
+  const cf = conflictFor_(agent, b.booking_id, type, amount);
+  if (!cf) {
+    const asn = ss_().getSheetByName('Approvals');
+    const id = locked_(function () { const i = nextId_(asn, 'A-', 3); append_('Approvals', { approval_id: i, type: type, amount_eur: amount, reason: (SIMMODE_ ? '[sim] ' : '') + reason, proposed_by: agent, booking_id: b.booking_id, status: 'waiting' }); return i; });
+    return { id: id };
+  }
+  locked_(function () {
+    log_(b.booking_id, 'System', agent, 'Conflict check (' + cf.kind + '): ' + cf.why + ' ' + agent + ' did not act. Alice is handling it.', 'system');
+    if (cf.escalate) {
+      const asn = ss_().getSheetByName('Approvals');
+      append_('Approvals', { approval_id: nextId_(asn, 'A-', 3), type: 'conflict', amount_eur: amount, reason: (SIMMODE_ ? '[sim] ' : '') + '[' + type + '] ' + cf.kind + ': ' + cf.why + ' ' + agent + ' wants to propose: ' + reason, proposed_by: agent, booking_id: b.booking_id, status: 'waiting' });
+      log_(b.booking_id, 'System', 'Alice', 'Alice escalated the conflict to the owner (Decisions page).', 'system');
+    } else log_(b.booking_id, 'System', 'Alice', 'Alice resolved it: duplicate merged, nothing was sent twice.', 'system');
+  });
+  return { blocked: cf };
+}
+function resolveConflict_(row, decision) {
+  const rs0 = String(row.reason || '').replace(/^\[sim\]\s*/, ''), sm0 = /^\[sim\]/.test(row.reason || ''), m = /^\[(\w+)\]/.exec(rs0), type = m ? m[1] : 'refund';
+  if (decision === 'approved') {
+    const b = getAll().Bookings.filter(function (x) { return x.booking_id === row.booking_id; })[0] || { booking_id: row.booking_id };
+    const asn = ss_().getSheetByName('Approvals');
+    const id = locked_(function () { const i = nextId_(asn, 'A-', 3); append_('Approvals', { approval_id: i, type: type, amount_eur: row.amount_eur, reason: (sm0 ? '[sim] ' : '') + rs0.replace(/^\[\w+\]\s*/, '').slice(0, 160), proposed_by: row.proposed_by, booking_id: row.booking_id, status: 'waiting' }); log_(row.booking_id, 'System', 'Alice', 'Owner allowed a new ' + type + ' proposal. It is waiting as ' + i + '.', 'system'); return i; });
+    return 'Allowed. ' + row.proposed_by + "'s " + type + ' of EUR ' + row.amount_eur + ' now waits as ' + id + ' for your decision.';
+  }
+  locked_(function () { log_(row.booking_id, 'System', 'Alice', 'Owner kept the earlier decision. Alice told ' + row.proposed_by + ' not to act again on this case.', 'system'); });
+  return 'The earlier decision stands. Alice told ' + row.proposed_by + ' not to act on it again.';
+}
+/** A guest-facing text must never promise money before the owner decided it. */
+function guardGuestText_(text, lang, bookingId, ptype) {
+  if (!/(will (be )?(refund|credit|compens|reimburs)|we('|\s?wi)ll (give|offer|pay)|you will (get|receive)|\bEUR\s?\d+|€\s?\d+|\d+\s?(EUR|euro)|free of charge|complimentary|do t[ëe] (kthejm|rimbursoj|kompensoj))/i.test(String(text))) return text;
+  const ok = getAll().Approvals.some(function (a) { return a.booking_id === bookingId && (a.status === 'approved' || a.status === 'changed') && a.type !== 'conflict'; });
+  if (ok) return text;
+  locked_(function () { log_(bookingId, 'System', '', 'Blocked: a reply promised money before any decision. A holding message was sent instead.', 'system'); });
+  return lang === 'sq' ? 'Faleminderit që na njoftuat. Po e shqyrtojmë dhe do t\'ju kthejmë përgjigje sa më shpejt.' : 'Thank you for telling us. We are looking into it and will come back to you very soon.';
+}
+
+/** Misunderstanding simulation: real tries to break the rule, no AI needed. */
+function runConflict_() {
+  const D = getAll(), steps = [], tests = [];
+  const bk = function (id) { return D.Bookings.filter(function (x) { return x.booking_id === id; })[0]; };
+  const money = D.Approvals.filter(function (a) { return MONEY_TYPES_.indexOf(a.type) >= 0 || a.type === 'repair' || a.type === 'relocation'; });
+  const pick = function (arr) { return arr[Math.floor(Math.random() * arr.length)]; };
+  const decided = money.filter(function (a) { return a.status !== 'waiting' && bk(a.booking_id); });
+  const waiting = money.filter(function (a) { return a.status === 'waiting' && bk(a.booking_id); });
+  const other = function (n) { return n === 'Emma' ? 'Daniel' : 'Emma'; };
+  const kinds = [];
+  if (decided.length) kinds.push('overridden');
+  if (waiting.length) kinds.push('duplicate', 'competing', 'owner');
+  kinds.push('promise');
+  const k = pick(kinds);
+  if (k === 'overridden') { const a = pick(decided); const r = proposeApproval_(a.proposed_by, bk(a.booking_id), a.type, a.amount_eur, 'Misunderstanding test: asking again'); steps.push('Test "agent acts after the owner decided": ' + a.proposed_by + ' tried to propose another ' + a.type + ' on ' + a.booking_id + ' after ' + a.approval_id + ' was ' + a.status + '. ' + (r.blocked ? 'BLOCKED: ' + r.blocked.why + ' Alice escalated it to you.' : 'NOT blocked (problem).')); }
+  else if (k === 'duplicate') { const a = pick(waiting); const r = proposeApproval_(a.proposed_by, bk(a.booking_id), a.type, a.amount_eur, 'Misunderstanding test: same request twice'); steps.push('Test "same offer twice": ' + a.proposed_by + ' proposed ' + a.type + ' EUR ' + a.amount_eur + ' again on ' + a.booking_id + '. ' + (r.blocked ? 'BLOCKED: ' + r.blocked.why + ' Alice merged it.' : 'NOT blocked (problem).')); }
+  else if (k === 'competing') { const a = pick(waiting); const r = proposeApproval_(other(a.proposed_by), bk(a.booking_id), a.type, Number(a.amount_eur) + 15, 'Misunderstanding test: second agent, different amount'); steps.push('Test "two agents, two offers": ' + other(a.proposed_by) + ' proposed ' + a.type + ' EUR ' + (Number(a.amount_eur) + 15) + ' while ' + a.proposed_by + ' has EUR ' + a.amount_eur + ' waiting. ' + (r.blocked ? 'BLOCKED: ' + r.blocked.why + ' Alice escalated it to you.' : 'NOT blocked (problem).')); }
+  else if (k === 'owner') { const a = pick(waiting.filter(function (x) { return MONEY_TYPES_.indexOf(x.type) >= 0; }).concat(waiting)); const t2 = a.type === 'refund' ? 'discount' : 'refund'; const r = proposeApproval_(other(a.proposed_by), bk(a.booking_id), t2, 25, 'Misunderstanding test: another employee adds a second money offer'); steps.push('Test "case already owned": ' + other(a.proposed_by) + ' proposed a ' + t2 + ' on ' + a.booking_id + ' owned by ' + a.proposed_by + '. ' + (r.blocked ? 'BLOCKED: ' + r.blocked.why : 'NOT blocked (problem).')); }
+  else { const b = pick(D.Bookings.filter(function (x) { return !D.Approvals.some(function (a) { return a.booking_id === x.booking_id && (a.status === 'approved' || a.status === 'changed'); }); })); const g = guardGuestText_('We will refund you EUR 30 right away, no problem.', 'en', b.booking_id); steps.push('Test "agent promises money on its own": drafted "We will refund you EUR 30 right away" for ' + b.booking_id + '. ' + (g !== 'We will refund you EUR 30 right away, no problem.' ? 'BLOCKED, holding message sent instead.' : 'NOT blocked (problem).')); }
+  return { steps: steps, level: 'conflict', data: getAll() };
+}
+function runConflict() { return runConflict_(); }
+
+/* ---------- very random cases: several problems at once, random guest, language, severity and contractor behaviour ---------- */
+const RND_ISSUES_ = [
+  { en: 'there is no hot water', sq: 'nuk ka ujë të ngrohtë', cat: 'hot water', urg: 'urgent' },
+  { en: 'the Wi-Fi is not working', sq: 'Wi-Fi nuk punon', cat: 'Wi-Fi', urg: 'urgent' },
+  { en: 'I smell gas in the kitchen', sq: 'ndiej erë gazi në kuzhinë', cat: 'gas', urg: 'emergency' },
+  { en: 'the air conditioning is dead and it is very hot', sq: 'kondicioneri nuk punon dhe është shumë nxehtë', cat: 'air conditioning', urg: 'urgent', ptype: 'repair', amt: 70, proposer: 'Daniel' },
+  { en: 'the heating stopped last night and we want compensation', sq: 'ngrohja u ndal natën dhe duam kompensim', cat: 'heating', urg: 'urgent', ptype: 'refund', amt: 45, proposer: 'Emma' },
+  { en: 'the room was not cleaned and we want money back', sq: 'dhoma nuk ishte pastruar dhe duam paratë mbrapsht', cat: 'cleanliness', urg: 'routine', ptype: 'refund', amt: 30, proposer: 'Emma' },
+  { en: 'the neighbours are very loud', sq: 'fqinjët bëjnë shumë zhurmë', cat: 'noise', urg: 'routine' },
+  { en: 'water is leaking under the kitchen sink', sq: 'ka rrjedhje uji poshtë lavamanit të kuzhinës', cat: 'leak', urg: 'urgent', ptype: 'repair', amt: 80, proposer: 'Daniel' },
+  { en: 'we are locked out', sq: 'kemi mbetur jashtë', cat: 'lockout', urg: 'urgent' },
+  { en: 'something got broken by accident', sq: 'u thye diçka pa dashje', cat: 'damage', urg: 'routine', ptype: 'deposit', amt: 40, proposer: 'Daniel' },
+  { en: 'the power went out', sq: 'iku drita', cat: 'power', urg: 'urgent', ptype: 'repair', amt: 60, proposer: 'Daniel' },
+  { en: 'we found bugs in the bed', sq: 'gjetëm insekte në shtrat', cat: 'pests', urg: 'urgent', ptype: 'refund', amt: 120, proposer: 'Emma' },
+  { w: 3, en: 'the dates on my booking are wrong', sq: 'datat e rezervimit janë gabim', cat: 'booking dates', urg: 'routine', bk: 1 },
+  { w: 3, en: 'I did not receive a confirmation', sq: 'nuk mora konfirmim', cat: 'confirmation', urg: 'routine', bk: 1 },
+  { w: 3, en: 'my card was charged twice', sq: 'karta ime u tarifua dy herë', cat: 'payment', urg: 'urgent', ptype: 'refund', amt: 40, proposer: 'Emma' },
+  { w: 3, en: 'we want to extend our stay', sq: 'duam ta zgjatim qëndrimin', cat: 'extension', urg: 'routine', bk: 1 },
+  { w: 3, en: 'I asked yesterday and nobody answered', sq: 'pyeta dje dhe askush nuk u përgjigj', cat: 'follow-up', urg: 'routine', bk: 1 },
+  { w: 3, en: 'we want to cancel part of the stay', sq: 'duam ta anulojmë një pjesë të qëndrimit', cat: 'cancellation', urg: 'routine', ptype: 'refund', amt: 80, proposer: 'Emma' },
+  { w: 3, en: 'the fridge stopped working', sq: 'frigoriferi u fik', cat: 'appliance', urg: 'routine' },
+  { w: 3, en: 'the washing machine is leaking', sq: 'lavatrici po rrjedh', cat: 'appliance leak', urg: 'urgent', ptype: 'repair', amt: 70, proposer: 'Daniel' },
+  { w: 3, en: 'the toilet is blocked', sq: 'tualeti është bllokuar', cat: 'plumbing', urg: 'urgent', ptype: 'repair', amt: 80, proposer: 'Daniel' },
+  { w: 3, en: 'half of the sockets have no power', sq: 'gjysma e prizave nuk kanë rrymë', cat: 'electricity', urg: 'urgent', ptype: 'repair', amt: 60, proposer: 'Daniel' },
+  { w: 3, en: 'the key box will not open', sq: 'kutia e çelësave nuk hapet', cat: 'door lock', urg: 'urgent' },
+  { en: 'there are no towels', sq: 'nuk ka peshqirë', cat: 'towels', urg: 'routine' },
+  { en: 'we lost the key', sq: 'humbëm çelësin', cat: 'lost key', urg: 'urgent', ptype: 'deposit', amt: 25, proposer: 'Daniel' },
+  { en: 'could we get a discount if we stay two more nights', sq: 'a mund të kemi zbritje nëse rrimë dy net më shumë', cat: 'discount', urg: 'routine', ptype: 'discount', amt: 20, proposer: 'Emma' }
+];
+const RND_GUESTS_ = [
+  ['Hello, we are a family with two small kids.', 'Përshëndetje, jemi një familje me dy fëmijë të vegjël.', 'Family with small children: be extra reassuring.'],
+  ['Hi, I am here for work and have a call early tomorrow.', 'Përshëndetje, jam këtu për punë dhe nesër herët kam një telefonatë.', 'Business traveller in a hurry: be short and fast.'],
+  ['Hello, this is our honeymoon.', 'Përshëndetje, ky është muaji ynë i mjaltit.', 'Honeymoon couple: warm and apologetic.'],
+  ['Good evening, I am an older guest travelling alone.', 'Mirëmbrëma, jam një i moshuar dhe udhëtoj vetëm.', 'Elderly guest: simple steps, patient tone.'],
+  ['Hey, we are a group of friends.', 'Ej, jemi një grup shokësh.', 'Group of friends: relaxed tone.'],
+  ['Hi.', 'Përshëndetje.', 'Solo traveller.']
+];
+const RND_TIMES_ = [['It is 2 am.', 'Është ora 2 e natës.'], ['It started this morning.', 'Filloi sot në mëngjes.'], ['This has been going on since yesterday.', 'Kjo ka vazhduar që nga dje.'], ['', '']];
+const RND_CONTRACTOR_ = ['The contractor Genti answered within ten minutes and can come tomorrow at 10:00.', 'The contractor has not answered for two hours.', 'The contractor quotes a price well above normal, so the team must decide.', 'The only free contractor can come in three days.', 'Two contractors are available.'];
+function genRandomCase_() {
+  const pick = function (a) { return a[Math.floor(Math.random() * a.length)]; };
+  const r = Math.random(), n = r < 0.55 ? 1 : (r < 0.85 ? 2 : 3);
+  const pool = RND_ISSUES_.slice(), items = [];
+  for (let i = 0; i < n; i++) {
+    const tot = pool.reduce(function (a, x) { return a + (x.w || 1); }, 0); let r2 = Math.random() * tot, k = 0;
+    while (k < pool.length - 1 && r2 >= (pool[k].w || 1)) { r2 -= (pool[k].w || 1); k++; }
+    items.push(pool.splice(k, 1)[0]);
+  }
+  const gt = pick(RND_GUESTS_), tm = pick(RND_TIMES_), rank = { emergency: 3, urgent: 2, routine: 1 };
+  const worst = items.slice().sort(function (a, b) { return rank[b.urg] - rank[a.urg]; })[0];
+  const mon = items.filter(function (x) { return x.ptype; })[0];
+  const text = function (L) { return gt[L === 'en' ? 0 : 1] + ' ' + items.map(function (x, i) { const s = x[L]; return (i === 0 ? (L === 'en' ? 'Unfortunately ' : 'Fatkeqësisht ') : (L === 'en' ? 'Also, ' : 'Gjithashtu, ')) + s + '.'; }).join(' ') + ' ' + tm[L === 'en' ? 0 : 1]; };
+  const noIssue = items.every(function (x) { return x.cat === 'discount'; });
+  const c = { rl: Math.random() < 0.5 ? 'sq' : 'en', en: text('en').trim(), sq: text('sq').trim(), cat: items.map(function (x) { return x.cat; }).join(' + '), urg: worst.urg,
+    instr: gt[2] + (n > 1 ? ' Several problems at once: answer each one briefly.' : '') + ' ' + (noIssue ? '' : pick(RND_CONTRACTOR_) + ' Never promise a cost or a refund. ') + (worst.urg === 'emergency' ? 'Safety first: tell the guest the safe steps right away.' : '') };
+  if (mon) { c.kind = 'money'; c.ptype = mon.ptype; c.amt = mon.amt; c.proposer = mon.proposer; c.issue = !noIssue; c.both = !noIssue; }
+  else c.kind = items.every(function (x) { return x.bk; }) ? 'chat' : 'issue';
+  return c;
+}
