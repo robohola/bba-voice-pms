@@ -1321,7 +1321,7 @@ function wfHuman_(b, g, lang, text, sim) {
   });
   return { kind: 'human', bookingId: b.booking_id };
 }
-function wfGuestSays(bookingId, text, opts) { return locked_(function () { return wfGuestSays_(bookingId, text, opts || {}); }); }
+function wfGuestSays(bookingId, text, opts) { const r = locked_(function () { return wfGuestSays_(bookingId, text, opts || {}); }); r.data = getAll(); return r; }
 function wfGuestSays_(bid, text, o) {
   text = String(text || '').trim().slice(0, 600); if (!text) throw new Error('Write the guest message first.');
   const D = getAll(), b = D.Bookings.filter(function (x) { return x.booking_id === bid; })[0]; if (!b) throw new Error('Choose a stay first.');

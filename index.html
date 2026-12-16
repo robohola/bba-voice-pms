@@ -172,7 +172,8 @@ const seenAt = () => { try { return localStorage.getItem('bba_seen') || ''; } ca
 function events() {
   const E = [], G = n => { const b = booking(n); return b ? label(b) : n; };
   (D.Chats || []).forEach(m => {
-    if (m.mode === 'system') E.push({ t: m.time, k: /closed/i.test(m.text) ? 'Closed' : /reopened/i.test(m.text) ? 'Reopened' : /decision/i.test(m.text) ? 'Decision' : /conflict|escalat/i.test(m.text) ? 'Conflict' : 'System', x: m.text, b: m.booking_id });
+    if (m.kind === 'decision request') E.push({ t: m.time, k: 'Decision needed', x: m.text, b: m.booking_id });
+    if (m.mode === 'system') E.push({ t: m.time, k: /human requested/i.test(m.text) ? 'Human requested' : /closed/i.test(m.text) ? 'Closed' : /reopened/i.test(m.text) ? 'Reopened' : /decision/i.test(m.text) ? 'Decision' : /conflict|escalat/i.test(m.text) ? 'Conflict' : 'System', x: m.text, b: m.booking_id });
     else if (EMPS.indexOf(m.sender) < 0 && m.sender !== 'Owner' && m.sender !== 'System' && EMPS.indexOf(m.recipient) >= 0) E.push({ t: m.time, k: 'Guest replied', x: m.sender + ': ' + String(m.text).slice(0, 160), b: m.booking_id });
   });
   (D.ReviewFlags || []).forEach(f => E.push({ t: f.time, k: 'Review flag', x: f.kind + ': ' + f.what_wrong, b: f.booking_id }));
@@ -214,10 +215,11 @@ function decisionCard(a) {
     return `<div class="card hot"><span class="tag">CONFLICT</span>${sm ? '<span class="tag">simulated</span>' : ''} ${esc(b0 ? label(b0) : '')}<br><span class="note">${esc(a.proposed_by)}: ${esc(clr(a.reason))}</span>
     <textarea id="note-d${id0}" placeholder="Instruction for the agents (optional)" style="margin-top:6px"></textarea>
     <div class="btns"><button class="b go" data-a="rejected" data-px="d" data-id="${id0}">Keep the earlier decision</button><button class="b" data-a="approved" data-px="d" data-id="${id0}">Allow the new proposal</button><button class="b" data-open="${esc(a.booking_id)}">Open guest chat</button></div></div>`; }
+  if (a.type === 'human') { const bh = booking(a.booking_id), ih = esc(a.approval_id); return `<div class="card hot"><span class="tag">HUMAN REQUESTED</span>${/^\[sim\]/.test(a.reason || '') ? '<span class="tag">simulated</span>' : ''} ${esc(bh ? label(bh) : '')}<pre style="white-space:pre-wrap;font:inherit;margin:6px 0">${esc(a.brief || a.reason)}</pre><div class="btns"><button class="b go" data-open="${esc(a.booking_id)}">Open guest chat</button><button class="b" data-a="approved" data-px="d" data-id="${ih}">Done, I handled it</button></div></div>`; }
   const b = booking(a.booking_id), p = precedent(a), id = esc(a.approval_id), iss = D.Issues.find(i => i.booking_id === a.booking_id && i.status !== 'closed');
   return `<div class="card hot"><span class="tag">${esc(String(a.type).toUpperCase())}</span><b>EUR ${esc(a.amount_eur)}</b> · ${esc(b ? label(b) : '')}<br>
   <span class="note">${/^\[sim\]/.test(a.reason || '') ? '<span class="tag">simulated case</span> ' : ''}${esc(a.proposed_by)} proposes: ${esc(clr(a.reason))}${iss ? ' · issue ' + esc(iss.issue_id) + ' (' + esc(iss.urgency) + ')' : ''}</span><br>
-  <span class="note">${esc(p.txt)} <b>${esc(p.rec)}</b></span>
+  ${a.brief ? `<pre style="white-space:pre-wrap;font:inherit;margin:6px 0;padding:8px;background:var(--sim);border-radius:8px">${esc(a.brief)}</pre>` : `<span class="note">${esc(p.txt)} <b>${esc(p.rec)}</b></span>`}
   <textarea id="note-d${id}" placeholder="Your instruction for the agents from now on (optional, saved as a lesson)" style="margin-top:6px"></textarea>
   <div class="btns"><button class="b go" data-a="approved" data-px="d" data-id="${id}">Approve</button>
   <input class="amt" id="amt-d${id}" type="number" min="0" placeholder="EUR" aria-label="New amount">
@@ -250,15 +252,25 @@ function approvalCard(a) {
 
 const STAFF = ['Emma', 'Daniel', 'Alice', 'Ben', 'Nora'], AGCOL = { Emma: '#c2185b', Daniel: '#1565c0', Alice: '#6a1b9a', Ben: '#00838f', Nora: '#ef6c00' };
 const dname = s => s === 'Owner' ? 'Robo' : s;
-/* classify one chat row: who wrote it and what kind of message it is */
+/* which chat a row belongs to: the guest chat (guest, Emma, Robo) or the team chat (employees, Robo) */
+function chOf(m) {
+  if (m.channel) return m.channel;
+  if (m.mode === 'system') return 'team';
+  const A = STAFF.indexOf(m.sender) >= 0, B = STAFF.indexOf(m.recipient) >= 0;
+  if ((A && (B || m.recipient === 'Owner')) || (m.sender === 'Owner' && B)) return 'team';
+  return 'guest';
+}
+/* classify one chat row: who wrote it, what kind it is and who it is for */
 function kindOf(m, prevStaffToGuest) {
-  if (m.mode === 'system') return { cls: 'sys', who: 'Event', tag: '' };
   const fromStaff = STAFF.indexOf(m.sender) >= 0, fromOwner = m.sender === 'Owner';
-  if (!fromStaff && !fromOwner) return { cls: 'g', who: m.sender, tag: (prevStaffToGuest ? 'guest reply' : 'guest request') + ' to ' + (m.recipient || 'Emma') };
-  if (fromOwner && STAFF.indexOf(m.recipient) >= 0) return { cls: 'int', who: 'Robo', tag: 'instruction to ' + m.recipient + ' (private)' };
-  if (fromStaff && m.recipient === 'Owner') return { cls: 'int a-' + m.sender, who: m.sender, tag: 'to Robo (private)', col: m.sender };
+  if (m.mode === 'system') return { cls: 'sys', who: 'Event', tag: '' };
+  if (chOf(m) === 'team') {
+    const to = m.recipient === 'Owner' ? 'Robo' : m.recipient;
+    return { cls: fromOwner ? 'me' : 'a', who: fromOwner ? 'Robo' : m.sender, tag: (m.kind || 'note') + (to ? ' to ' + to : ''), col: fromStaff ? m.sender : '' };
+  }
+  if (!fromStaff && !fromOwner) return { cls: 'g', who: m.sender, tag: (prevStaffToGuest ? 'guest reply' : 'guest message') + ' to ' + (m.recipient || 'Emma') };
   if (fromOwner) return { cls: 'me', who: 'Robo', tag: 'Robo to guest' };
-  return { cls: 'a', who: m.sender, tag: 'employee to guest' + (m.mode === 'person' ? ' · typed by Robo' : ''), col: m.sender };
+  return { cls: 'a', who: m.sender, tag: (m.kind || 'reply') + ' to guest' + (m.mode === 'person' ? ' · typed by Robo' : ''), col: m.sender };
 }
 function defaultAs(bid) {
   const ms = D.Chats.filter(m => m.booking_id === bid && ['Emma', 'Daniel'].indexOf(m.sender) >= 0 && m.recipient !== 'Owner');
@@ -275,30 +287,37 @@ function waitingOn(bid) {
   const iss = D.Issues.find(i => i.booking_id === bid && i.status !== 'closed');
   const ms = D.Chats.filter(m => m.booking_id === bid && m.mode !== 'system' && !(m.sender === 'Owner' && STAFF.indexOf(m.recipient) >= 0) && m.recipient !== 'Owner');
   const last = ms[ms.length - 1], who = iss && /repair|plumb|electr|clean|wifi|lock|appliance|maintenance|safety/i.test(String(iss.category) + ' ' + String(iss.summary)) ? 'Daniel' : defaultAs(bid);
+  if (iss && iss.waiting_on) return { who: iss.waiting_on, why: (iss.stage || iss.status) + ' (' + iss.issue_id + ')', c: iss.waiting_on === 'Robo' ? '#c62828' : (iss.waiting_on === 'Guest' ? '#2e7d32' : '#1565c0') };
   if (iss && iss.status === 'scheduled') return { who: 'Daniel', why: 'approved fix is scheduled, not done yet (' + iss.issue_id + ')', c: '#1565c0' };
   if (last && STAFF.indexOf(last.sender) < 0 && last.sender !== 'Owner') return { who, why: 'guest wrote last, ' + who + ' will answer', c: '#e65100' };
   if (iss) return { who: 'Guest', why: 'asked the guest, case ' + iss.issue_id + ' stays open until they confirm', c: '#2e7d32' };
   return { who: 'Nobody', why: 'nothing open', c: '#777' };
 }
 const waitTag = bid => { const w = waitingOn(bid); return `<span class="tag" style="background:${w.c};color:#fff;border-color:${w.c}">Waiting on: ${esc(w.who)}</span>`; };
+let chTab = 'guest', WFBUSY = false, WFRES = null;
 function thread(bid) {
   const b = booking(bid); if (!b) return '<p class="note">Choose a chat.</p>';
   let prevStaff = false;
-  const ms = D.Chats.filter(m => m.booking_id === bid).map(m => {
+  const all = D.Chats.filter(m => m.booking_id === bid), nG = all.filter(m => chOf(m) === 'guest').length, nT = all.filter(m => chOf(m) === 'team').length;
+  const ms = all.filter(m => chOf(m) === chTab).map(m => {
     const k = kindOf(m, prevStaff);
     if (k.cls === 'g') prevStaff = false; else if (k.cls === 'a' || k.cls === 'me') prevStaff = true;
     const text = m.mode === 'system' ? String(m.text).replace(/^Owner decision/, 'Robo decision') : m.text;
-    return `<div class="msg ${k.cls}"${k.col ? ` style="border-left:5px solid ${AGCOL[k.col] || '#999'}"` : ''}><small><b>${esc(k.who)}</b>${k.tag ? ' · ' + esc(k.tag) : ''} · ${esc(String(m.time).slice(5))}${STAFF.indexOf(m.sender) >= 0 && m.mode !== 'system' && m.recipient !== 'Owner' ? ` · <a href="#" data-fb="${esc(m.msg_id)}" data-ag="${esc(m.sender)}">Give feedback</a>` : ''}</small>${esc(text)}</div>`;
+    return `<div class="msg ${k.cls}"${k.col ? ` style="border-left:5px solid ${AGCOL[k.col] || '#999'}"` : ''}><small><b>${esc(k.who)}</b>${k.tag ? ' · ' + esc(k.tag) : ''} · ${esc(String(m.time).slice(5))}${chTab === 'guest' && STAFF.indexOf(m.sender) >= 0 && m.mode !== 'system' ? ` · <a href="#" data-fb="${esc(m.msg_id)}" data-ag="${esc(m.sender)}">Give feedback</a>` : ''}</small>${esc(text)}</div>`;
   }).join('') || '<p class="note">No messages yet.</p>';
-  const p = b.chat_mode === 'person', def = defaultAs(bid);
+  const p = b.chat_mode === 'person', wo = waitingOn(bid);
   const opt = (arr, d) => arr.map(a => `<option value="${a === 'Robo' ? 'Owner' : a}"${a === d ? ' selected' : ''}>${a}</option>`).join('');
-  const wo = waitingOn(bid); return `<div class="tp"><h3>${esc(label(b))} ${waitTag(bid)}</h3><div class="note" style="margin:2px 0 4px"><b>Next to act: ${esc(wo.who)}</b> · ${esc(wo.why)}. Message tags show sender, type and who it was written to.</div><div class="note">${esc(b.channel)} · ${esc(b.rate_plan)} · ${esc(d10(b.check_in))} to ${esc(d10(b.check_out))} · EUR ${esc(b.total_eur)} · ${esc(b.payment)} · one chat for everything about this guest</div>
-  <div class="chat" id="chatbox" data-keep="chat">${ms}</div>
-  <textarea id="reply" rows="2" placeholder="Write here. Send it to the guest yourself, or ask an employee to do it." style="width:100%;margin-top:6px"></textarea>
-  <div class="btns"><label class="note">Send to guest as <select id="asw">${opt(['Emma', 'Daniel', 'Alice', 'Robo'], def)}</select></label><button class="b go" data-send="${esc(bid)}">Send to guest</button>
-  <label class="note">or ask <select id="askw">${opt(['Emma', 'Daniel', 'Alice'], def)}</select> to do it</label><button class="b" data-askc="${esc(bid)}">Ask employee</button>
-  ${p ? `<button class="b" data-mode="AI" data-b="${esc(bid)}">Hand back to agents</button>` : `<button class="b" data-mode="person" data-b="${esc(bid)}">Take over chat</button>`}</div>
-  <div class="note">Default sender is the employee who last handled this guest (${esc(def)}), so the guest never sees "the owner asked". Choose Robo to write under your own name. ${p ? 'A person holds this chat; agents only draft.' : ''}</div></div>`;
+  const tabs = `<div class="btns" style="margin:6px 0"><button class="b ${chTab === 'guest' ? 'go' : ''}" data-chtab="guest">Guest chat (${nG})</button><button class="b ${chTab === 'team' ? 'go' : ''}" data-chtab="team">Team chat (${nT})</button><span class="note">${chTab === 'guest' ? 'What the guest sees. Only Emma writes to the guest.' : 'Employees talk here. The guest never sees it.'}</span></div>`;
+  const composer = chTab === 'guest'
+    ? `<textarea id="reply" rows="2" placeholder="Write to the guest yourself, as Emma or as Robo." style="width:100%;margin-top:6px"></textarea>
+  <div class="btns"><label class="note">Send as <select id="asw">${opt(['Emma', 'Robo'], 'Emma')}</select></label><button class="b go" data-send="${esc(bid)}">Send to guest</button>
+  ${p ? `<button class="b" data-mode="AI" data-b="${esc(bid)}">Hand back to Emma</button>` : `<button class="b" data-mode="person" data-b="${esc(bid)}">Take over chat</button>`}
+  <input id="gsay" placeholder="Test: type what the guest says" style="flex:1 1 200px"><button class="b" data-gsay="${esc(bid)}">Guest says (test)</button></div>`
+    : `<textarea id="reply" rows="2" placeholder="Write to the team. Choose who should act." style="width:100%;margin-top:6px"></textarea>
+  <div class="btns"><label class="note">Tell <select id="askw">${opt(['Emma', 'Daniel', 'Alice'], 'Alice')}</select></label><button class="b go" data-askc="${esc(bid)}">Send to team</button></div>`;
+  return `<div class="tp"><h3>${esc(label(b))} ${waitTag(bid)}</h3><div class="note" style="margin:2px 0 4px"><b>Next to act: ${esc(wo.who)}</b> · ${esc(wo.why)}.</div>
+  <div class="note">${esc(b.channel)} · ${esc(b.rate_plan)} · ${esc(d10(b.check_in))} to ${esc(d10(b.check_out))} · EUR ${esc(b.total_eur)} · ${esc(b.payment)}${p ? ' · <b>a person holds this chat, Emma only drafts</b>' : ''}</div>
+  ${tabs}<div class="chat" id="chatbox" data-keep="chat">${ms}</div>${composer}</div>`;
 }
 
 function chatList() {
@@ -474,9 +493,19 @@ function playbooks() {
   return `<h2>Playbooks (${F.length})</h2><div class="card hot"><b>Rules that apply to every playbook</b><br><span class="note">One owner per case. Check earlier decisions before acting. Never promise money. Never mention the owner to a guest. Confirm with the guest, close the case, log the outcome for Nora. Money, safety and new situations go to Robo.</span></div>
   <div class="grid">${F.map(f => { const ls = (D.Lessons || []).filter(l => l.case_type === f.flow_id && l.status === 'approved'); return `<div class="card"><span class="tag">${esc(f.owner)}</span><b>${esc(f.situation)}</b> <span class="note">${esc(f.flow_id)}</span><br><span class="note"><b>Steps:</b> ${esc(f.steps)}<br><b>Alone:</b> ${esc(f.alone)}<br><b>Hand to:</b> ${esc(f.hand_to)}<br><b>Robo when:</b> ${esc(f.robo_when)}<br><b>Close:</b> ${esc(f.close)}</span>${ls.length ? '<br>' + ls.map(l => '<span class="note">Lesson: ' + esc(l.rule) + '</span>').join('<br>') : ''}</div>`; }).join('')}</div>`;
 }
+const WFLIST = [['A1', 'Before', 'Availability and price'], ['A2', 'Before', 'Booking confirmed, how to pay'], ['A3', 'Before', 'Change of dates'], ['A4', 'Before', 'Late arrival time'], ['B1', 'During', 'Cannot find the entrance'], ['B2a', 'During', 'Wi-Fi does not work'], ['B2b', 'During', 'No hot water'], ['B2c', 'During', 'Need towels'], ['B3', 'During', 'Cleaning request'], ['B4', 'During', 'Something broke'], ['B5', 'During', 'Late check-out'], ['B6', 'During', 'Gas smell (safety)'], ['C1', 'After', 'Thanks and review'], ['C2', 'After', 'Lost property'], ['C3', 'After', 'Refund request after the stay'], ['H1', 'Any', 'Guest asks for a human']];
+function wfResult() {
+  const rs = WFRES.results ? WFRES.results : null;
+  if (rs) return '<h3 style="margin-top:10px">Last run</h3>' + rs.map(r => `<div class="note"><span class="tag" style="background:${r.passed ? '#2e7d32' : '#c62828'};color:#fff">${r.passed ? 'PASS' : 'FAIL'}</span> ${esc(r.id)} ${r.seconds ? r.seconds + ' s' : ''} ${esc((r.fails || []).join('; ') || r.error || '')}</div>`).join('');
+  return `<h3 style="margin-top:10px">Last run <span class="tag" style="background:${WFRES.passed ? '#2e7d32' : '#c62828'};color:#fff">${WFRES.passed ? 'PASS' : 'FAIL'}</span> ${WFRES.seconds} s</h3><ul>${(WFRES.steps || []).map(x => '<li>' + esc(x) + '</li>').join('')}</ul><div class="note">${(WFRES.checks || []).map(c => (c.ok ? 'PASS' : 'FAIL') + ' · ' + esc(c.agent) + ': ' + esc(c.check)).join('<br>')}</div><button class="b" data-open="${esc(WFRES.bookingId)}">Open this guest chat</button>`;
+}
 function simulate() {
   const cost = D.Costs.reduce((s, c) => s + Number(c.usd || 0), 0), calls = D.Costs.reduce((s, c) => s + Number(c.calls || 0), 0);
   return `<h2>Simulation</h2><p class="sample">Simulated date ${esc(today())}. Each run uses an in-house stay. Guests write in English or Albanian. Nothing goes to real people.</p>
+  <div class="card" style="margin-bottom:14px;border-left:6px solid #00838f"><h3 style="margin:0">Ben plays the guest</h3><p class="note" style="margin:2px 0 8px">Basic scenarios only. Ben writes as a guest of a given type, Emma answers, Daniel plans in the team chat, Alice reports, the simulated Robo decides, Ben confirms. Then a checklist is ticked. Each scenario uses about 3 to 4 AI calls (a few cents).</p>
+  <div class="btns" style="margin:0 0 8px"><button class="b go" data-wfset="A1,B2c,H1"${WFBUSY ? ' disabled' : ''}>Run 3 quick ones (info, towels, human)</button><button class="b" data-wfset="B2a,B3,B6"${WFBUSY ? ' disabled' : ''}>Run Wi-Fi, cleaning, gas</button></div>
+  <div class="scroll"><table><tr><th>Stage</th><th>Scenario</th><th></th></tr>${WFLIST.map(x => `<tr><td>${x[1]}</td><td>${esc(x[0])} ${esc(x[2])}</td><td><button class="b" data-wf="${x[0]}"${WFBUSY ? ' disabled' : ''}>Run</button></td></tr>`).join('')}</table></div>
+  ${WFRES ? wfResult() : ''}</div>
   <div class="card" style="margin-bottom:14px;border-left:6px solid #777"><h3 style="margin:0">Rob (simulated owner) · plays Robo in tests only</h3><p class="note" style="margin:2px 0 6px"><b>What it does:</b> decides the approvals marked [sim] by following your last real decision of the same type, otherwise simple rules. It never touches real approvals or real guests, and your decisions always override it.</p><p style="margin:0"><b>Working on now:</b> ${esc(D.Approvals.filter(a => a.status === 'waiting' && /^\[sim\]/.test(a.reason || '')).length)} simulated approval(s) waiting for its decision.</p></div>
   <div class="card" style="margin-bottom:14px"><h3>Learning run</h3>Plays several random cases in a row, then Nora proposes one lesson for you to approve on the Decisions page. Costs 2 to 3 AI calls per case (cents in total).<div class="btns"><button class="b go" data-batch="3">Run 3 cases</button><button class="b" data-batch="5">Run 5 cases</button><label style="font-size:13px"><input type="checkbox" id="auto" ${localStorage.getItem('bba_auto') === '1' ? 'checked' : ''}> Keep learning automatically every 30 minutes while this page is open</label></div>
   <div class="note">Cases run today: ${esc(D.simRuns || 0)} of ${esc(S('sim_daily_runs') || 8)} allowed per day.</div></div>
@@ -539,9 +568,12 @@ function render() {
 }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-v],[data-grp],[data-e],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],[data-askc],#seed,#eod,#insadd,#eodrep,#fupb,#nrev,#markread,#bcur,#bmig,#bnew,#fbsave,#fbcancel,[data-bag],[data-bsave],[data-bret],[data-bsh],[data-fb],[data-fl],[data-cj],[data-cc]'); if (!t) return;
+  const t = e.target.closest('[data-v],[data-grp],[data-chtab],[data-gsay],[data-wf],[data-wfset],[data-e],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],[data-askc],#seed,#eod,#insadd,#eodrep,#fupb,#nrev,#markread,#bcur,#bmig,#bnew,#fbsave,#fbcancel,[data-bag],[data-bsave],[data-bret],[data-bsh],[data-fb],[data-fl],[data-cj],[data-cc]'); if (!t) return;
   const ds = t.dataset;
-  if (ds.grp) { view = lastIn[ds.grp] || NAVG.find(g => g[0] === ds.grp)[1][0]; render(); }
+  if (ds.chtab) { chTab = ds.chtab; render(); }
+  else if (ds.gsay) { const x = $('gsay'); if (!x || !x.value.trim()) { toast('Type what the guest says first.', true); return; } toast('Emma and the team are working on it. This takes 15 to 30 seconds…'); call('wfGuestSays', ds.gsay, x.value, {}); }
+  else if (ds.wf || ds.wfset) { WFBUSY = true; toast('Ben is playing the guest. A scenario takes 30 to 60 seconds…'); const ids = ds.wfset ? ds.wfset.split(',') : [ds.wf]; google.script.run.withSuccessHandler(r => { WFBUSY = false; if (r.data) D = r.data; else if (r.results) { D = r.data; } WFRES = r; render(); toast('Done.'); }).withFailureHandler(er => { WFBUSY = false; toast(er.message || String(er), true); })[ds.wfset ? 'wfRunSet' : 'wfRunScenario'].apply(null, ds.wfset ? [ids] : [ds.wf, '']); }
+  else if (ds.grp) { view = lastIn[ds.grp] || NAVG.find(g => g[0] === ds.grp)[1][0]; render(); }
   else if (ds.v) { view = ds.v; lastIn[groupOf(view)] = view; render(); }
   else if (ds.e) { const w = $('wrap'), shut = w.classList.contains('col'); if (!shut && emp === ds.e) { w.classList.add('col'); $('dvb').textContent = '◀'; } else { w.classList.remove('col'); $('dvb').textContent = '▶'; } try { localStorage.setItem('bba_col', w.classList.contains('col') ? '1' : '0'); } catch (x) {} emp = ds.e; picked = ds.e; render(); }
   else if (ds.c) { sel = ds.c; render(); }
@@ -830,11 +862,11 @@ $('txt').addEventListener('input', () => { if (speaking) stopSpeech(); });
 $('send').addEventListener('mousedown', () => { if (speaking) stopSpeech(); });
 
 const ROLES = {
-  Emma: ['Guest Host', 'Talks to guests before, during and after the stay in their language: quotes, booking questions, wrong dates, extensions, house info. Proposes refunds to Robo and never promises money herself.'],
-  Daniel: ['Operations Coordinator', 'Sorts problems and breakages by urgency, sends guests safety and self-fix steps, prepares contractor job sheets and cleaning. Books nothing that costs money until Robo approves it.'],
-  Alice: ['Chief of Staff and manager', 'Passes each request to the right employee when no name is said, keeps the team board, reports the day at 20:00 and tomorrow at 07:30, and watches stuck cases.'],
-  Ben: ['QA Evaluator', 'Scores simulation runs and checks answers against the playbooks, so weak spots show before real guests meet them.'],
-  Nora: ['Observer and Robo\'s assistant', 'Reviews every case, flags answers that were wrong or closed too early, proposes lessons, curates the brains and reports how the work was done.']
+  Emma: ['Guest Host', 'The only voice the guest ever hears, before, during and after the stay. Answers questions, asks Daniel in the team chat for anything physical, then tells the guest the result. Passes a human request to you at once. Never promises money.'],
+  Daniel: ['Operations Coordinator', 'Arranges everything physical: repairs, cleaning, supplies, lost items, contractors. Answers Emma in the team chat with a plan, a time and a cost. Never writes to the guest and books nothing that costs money until you approve it.'],
+  Alice: ['Manager', 'Receives a report from every employee at every step, so she holds all the information. Asks you for decisions with the full details (what happened, who handled it, options, cost, her recommendation). Sends the day report at 20:00 and tomorrow at 07:30.'],
+  Ben: ['Simulated guests and quality', 'Runs simulations and plays the guests (families, older guests, couples, business travellers, groups) against Emma, Daniel and Alice, then ticks a checklist on how they handled it.'],
+  Nora: ['Observer', 'Watches how Emma, Daniel and Alice handle cases and your decisions, records new cases and solutions in the brains and playbooks, and proposes lessons so the team improves.']
 };
 function nowTask(a) {
   const gn = bid => { const b = booking(bid); return b ? label(b) : bid; };
