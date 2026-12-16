@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Berat PMS</title>
+<style>
+:root{--ink:#111;--mute:#5a5a5a;--line:#d9d9d4;--bg:#f3f3f0;--card:#fff;--acc:#ff4a1c;--sim:#ecebe7;--blue:#003b95}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{font:15px/1.45 Arial,Helvetica,sans-serif;color:var(--ink);background:var(--bg);padding-bottom:190px}
+header{position:sticky;top:0;z-index:5;background:var(--blue);color:#fff;padding:8px 16px}
+header h1{margin:0 0 6px;font-size:20px}
+nav{display:flex;gap:6px;overflow-x:auto}
+nav button{flex:none;min-height:38px;padding:0 13px;border:1px solid rgba(255,255,255,.35);border-radius:8px;background:transparent;color:#fff;font:600 14px Arial;cursor:pointer}
+nav button.on{background:#fff;color:var(--blue)}
+nav button .n{background:var(--acc);color:#fff;border-radius:999px;padding:0 7px;margin-left:6px;font-size:12px}
+main{padding:16px;max-width:1280px;margin:0 auto}
+.banner{background:var(--acc);color:#fff;padding:8px 16px;font-weight:700}
+.sample{color:var(--mute);font-size:13px;margin:0 0 12px}
+h2{font-size:22px;margin:0 0 10px}h3{font-size:16px;margin:0 0 6px}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.card.hot{border:2px solid var(--acc)}
+.kpis{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));margin-bottom:14px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.kpi b{display:block;font-size:28px;line-height:1.1}
+.tag{display:inline-block;font-size:11px;font-weight:700;border:1px solid var(--line);border-radius:6px;padding:0 6px;margin:0 4px 2px 0;background:var(--sim)}
+.score{display:inline-block;background:var(--blue);color:#fff;font-weight:700;border-radius:8px 8px 8px 0;padding:4px 8px}
+.btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
+button.b,select,input,textarea{font:inherit;min-height:40px;border-radius:8px;border:1px solid var(--ink);background:var(--card);padding:0 12px}
+textarea{padding:8px 12px;min-height:60px;width:100%}
+button.b{font-weight:700;cursor:pointer}
+button.go{background:var(--acc);border-color:var(--acc);color:#fff}
+input.amt{width:90px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th{text-align:left;border-bottom:2px solid var(--ink);padding:6px}
+td{border-bottom:1px solid var(--line);padding:6px;vertical-align:top}
+.scroll{overflow-x:auto}
+.occ{display:grid;grid-template-columns:180px 1fr 44px;gap:8px;align-items:center;font-size:14px;margin:3px 0}
+.bar{height:12px;background:var(--sim);border-radius:3px}.bar i{display:block;height:12px;background:var(--blue);border-radius:3px}
+.chat{display:grid;gap:6px;max-height:380px;overflow-y:auto;padding:4px}
+.msg{max-width:85%;padding:7px 10px;border-radius:12px;background:var(--sim);font-size:14px}
+.msg.me{justify-self:end;background:var(--ink);color:#fff}
+.msg.sys{justify-self:center;background:var(--acc);color:#fff;font-size:12px;font-weight:700}
+.msg small{display:block;opacity:.7;font-weight:700}
+.split{display:grid;gap:14px;grid-template-columns:minmax(220px,300px) 1fr}
+@media(max-width:700px){.split{grid-template-columns:1fr}.occ{grid-template-columns:120px 1fr 40px}}
+.item{padding:8px;border:1px solid var(--line);border-radius:10px;margin-bottom:6px;cursor:pointer;background:var(--card)}
+.item.on{border-color:var(--blue);background:#eaf1ff}
+.cal{display:grid;gap:2px;font-size:11px;min-width:900px}
+.cal .h{font-weight:700;text-align:center;padding:2px 0}
+.cal .u{font-size:12px;font-weight:700;padding:3px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal .c{height:24px;border-radius:3px;background:var(--sim)}
+.cal .c.in{background:var(--blue)}.cal .c.out{background:#9aa9c7}.cal .c.fut{background:#7aa7ff}.cal .c.today{outline:2px solid var(--acc)}
+.chips span{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:1px 10px;margin:0 4px 4px 0;background:#fff;font-size:13px}
+#cmd{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:2px solid var(--ink);padding:8px 16px;z-index:6}
+#cmd .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#cmd input#txt{flex:1 1 220px}
+#mic{min-width:150px;font-weight:700}
+#mic.on{background:#0a7d2c;border-color:#0a7d2c;color:#fff}
+#heard{font-size:13px;color:var(--mute);margin-top:4px;min-height:18px}
+#say{margin-top:4px;padding:6px 10px;background:var(--sim);border-radius:8px;display:none;font-size:14px}
+#toast{position:fixed;left:16px;bottom:200px;background:var(--ink);color:#fff;padding:8px 12px;border-radius:8px;z-index:9;display:none;max-width:90%}
+#toast.err{background:#b00020}
+.note{color:var(--mute);font-size:13px}
+</style>
+</head>
+<body>
+<header><h1>Berat PMS</h1><nav id="nav"></nav></header>
+<div id="ban" class="banner" style="display:none">All agents are paused. No AI calls are made.</div>
+<main id="main"><p>Loading from the Sheet…</p></main>
+<div id="cmd">
+  <div class="row">
+    <button class="b" id="mic" aria-pressed="false">Mic: OFF</button>
+    <select id="lang" aria-label="Speech language"><option value="auto">Auto EN/SQ</option><option value="en-US">English</option><option value="sq-AL">Shqip</option></select>
+    <label class="note"><input type="checkbox" id="vo" checked style="min-height:auto"> Speak replies</label>
+    <select id="to" aria-label="Agent"><option>Arta</option><option>Elira</option><option>Dritan</option><option>Besi</option><option>Nora</option></select>
+    <input id="txt" placeholder="Type, or switch the mic on and say: Dritan, what is going on?" aria-label="Message">
+    <button class="b go" id="send">Send</button>
+    <button class="b" id="pause">Pause all agents</button>
+  </div>
+  <div id="heard"></div>
+  <div id="say"></div>
+</div>
+<div id="toast"></div>
+<script>
+// Hosted mode: the page runs on its own site (so the microphone works) and talks to the PMS engine with a secret key.
+if (!(window.google && google.script && google.script.run)) {
+  const API = 'https://script.google.com/macros/s/AKfycbzKGTODe6WidK95LjFuYNnW55BPskNIPIp0F00m3SABokYWtMi1ik_SiehBCzMDzEfkrA/exec';
+  const m = /[#&]k=([A-Za-z0-9]+)/.exec(location.hash);
+  if (m) { try { localStorage.setItem('bba_k', m[1]); } catch (x) {} history.replaceState(null, '', location.pathname + location.search); }
+  const key = () => { try { return localStorage.getItem('bba_k') || ''; } catch (x) { return ''; } };
+  const call = (fn, args, ok, err) => {
+    if (!key()) { (err || console.error)(new Error('Open the private link once to unlock this page.')); return; }
+    fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ token: key(), fn: fn, args: args }) })
+      .then(r => r.json()).then(j => { if (!j.ok) throw new Error(j.error); ok && ok(j.result); })
+      .catch(e => (err || console.error)(e));
+  };
+  const mk = (ok, err) => new Proxy({}, { get: (t, fn) => fn === 'withSuccessHandler' ? f => mk(f, err) : fn === 'withFailureHandler' ? f => mk(ok, f) : (...a) => call(fn, a, ok, err) });
+  window.google = { script: { run: mk() } };
+}
+</script>
+<script>
+{
+let D = null, view = 'Owner', sel = '', propSel = '', guestSel = '', resFilter = '', resSearch = '';
+const VIEWS = ['Owner', 'Calendar', 'Reservations', 'Properties', 'Guests', 'Elira', 'Dritan', 'Arta', 'Besi', 'Nora', 'Simulate'];
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const S = k => (D.Settings.find(r => r.key === k) || {}).value;
+const paused = () => String(S('agents_paused')).toUpperCase() === 'TRUE';
+const today = () => String(S('sim_date')).slice(0, 10);
+const addDay = (d, n) => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+const d10 = v => String(v).slice(0, 10);
+const nights = b => Math.round((new Date(d10(b.check_out)) - new Date(d10(b.check_in))) / 864e5);
+const guest = id => D.Guests.find(g => g.guest_id === id) || {};
+const unit = id => D.Units.find(u => u.unit_id === id) || {};
+const prop = id => D.Properties.find(p => p.prop_id === id) || {};
+const where = uid => { const u = unit(uid); return (prop(u.prop_id).name || '') + ', ' + (u.name || ''); };
+const booking = id => D.Bookings.find(b => b.booking_id === id);
+const label = b => (guest(b.guest_id).name || b.guest_id) + ' · ' + where(b.unit_id);
+const waiting = () => D.Approvals.filter(a => a.status === 'waiting');
+const personChats = () => D.Bookings.filter(b => b.chat_mode === 'person');
+const openIssues = () => D.Issues.filter(i => i.status !== 'closed');
+const inHouse = () => D.Bookings.filter(b => d10(b.check_in) <= today() && d10(b.check_out) > today());
+const avg = pid => { const r = D.Reviews.filter(x => x.prop_id === pid); return r.length ? (r.reduce((s, x) => s + Number(x.score), 0) / r.length).toFixed(1) : ''; };
+
+function toast(m, err) { const t = $('toast'); t.textContent = m; t.className = err ? 'err' : ''; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', err ? 7000 : 3000); }
+function call(fn, ...args) {
+  google.script.run.withSuccessHandler(r => { D = r.data || r; render(); toast(r.steps ? r.steps.join(' ') : 'Saved to the Sheet'); })
+    .withFailureHandler(e => toast(e.message || String(e), true))[fn](...args);
+}
+
+function nav() {
+  const n = { Arta: waiting().length, Nora: D.Lessons.filter(l => l.status === 'proposed').length };
+  $('nav').innerHTML = VIEWS.map(v => `<button data-v="${v}" class="${v === view ? 'on' : ''}">${v}${n[v] ? `<span class="n">${n[v]}</span>` : ''}</button>`).join('');
+  $('ban').style.display = paused() ? 'block' : 'none';
+  $('pause').textContent = paused() ? 'Resume agents' : 'Pause all agents';
+}
+
+function approvalCard(a) {
+  const b = booking(a.booking_id);
+  return `<div class="card hot"><span class="tag">${esc(String(a.type).toUpperCase())}</span><b>EUR ${esc(a.amount_eur)}</b> · ${esc(b ? label(b) : '')}<br>${esc(a.proposed_by)}: ${esc(a.reason)}
+  <textarea id="note-${esc(a.approval_id)}" placeholder="Your instruction for the agents next time (optional)" style="margin-top:6px"></textarea>
+  <div class="btns"><button class="b go" data-a="approved" data-id="${esc(a.approval_id)}">Approve</button>
+  <input class="amt" id="amt-${esc(a.approval_id)}" type="number" min="0" placeholder="EUR" aria-label="New amount">
+  <button class="b" data-a="changed" data-id="${esc(a.approval_id)}">Change amount</button>
+  <button class="b" data-a="rejected" data-id="${esc(a.approval_id)}">Reject</button></div></div>`;
+}
+
+function thread(bid) {
+  const b = booking(bid); if (!b) return '<p class="note">Choose a chat.</p>';
+  const ms = D.Chats.filter(m => m.booking_id === bid).map(m => {
+    const cls = m.mode === 'system' ? 'sys' : (m.sender === 'Owner' ? 'me' : '');
+    return `<div class="msg ${cls}"><small>${esc(m.sender)} · ${esc(String(m.time).slice(5))}</small>${esc(m.text)}</div>`;
+  }).join('') || '<p class="note">No messages yet.</p>';
+  const p = b.chat_mode === 'person';
+  return `<h3>${esc(label(b))}</h3><div class="note">${esc(b.channel)} · ${esc(b.rate_plan)} · ${esc(d10(b.check_in))} to ${esc(d10(b.check_out))} · EUR ${esc(b.total_eur)} · ${esc(b.payment)}</div>
+  <div class="chat">${ms}</div>
+  <div class="btns"><input id="reply" placeholder="Reply to the guest as a person" style="flex:1 1 200px"><button class="b" data-send="${esc(bid)}">Send as person</button>
+  ${p ? `<button class="b go" data-mode="AI" data-b="${esc(bid)}">Hand back to agents</button>` : `<button class="b go" data-mode="person" data-b="${esc(bid)}">Take over this chat</button>`}</div>
+  <div class="note">${p ? 'A person holds this chat; agents only draft.' : 'Agents are answering. Use the voice bar to ask Elira about this stay.'}</div>`;
+}
+
+function chatList() {
+  const bs = D.Bookings.filter(b => D.Chats.some(m => m.booking_id === b.booking_id));
+  if (!sel || !bs.some(b => b.booking_id === sel)) sel = (bs[0] || {}).booking_id || '';
+  return `<div class="split"><div>${bs.map(b => `<div class="item ${b.booking_id === sel ? 'on' : ''}" data-c="${esc(b.booking_id)}"><b>${esc(guest(b.guest_id).name)}</b> <span class="tag">${esc(guest(b.guest_id).writes_in || '')}</span><br><span class="note">${esc(where(b.unit_id))}${b.chat_mode === 'person' ? ' · person' : ''}</span></div>`).join('')}</div><div class="card">${thread(sel)}</div></div>`;
+}
+
+function calendar() {
+  const t = today(), start = addDay(t, -3), N = 28;
+  const days = Array.from({ length: N }, (_, i) => addDay(start, i));
+  let h = `<div class="cal" style="grid-template-columns:150px repeat(${N},1fr)"><div></div>${days.map(d => `<div class="h">${d.slice(8)}</div>`).join('')}`;
+  D.Properties.forEach(p => {
+    h += `<div class="u" style="grid-column:1/-1;background:#dfe7f7;margin-top:4px">${esc(p.name)} <span class="note">${esc(avg(p.prop_id))}</span></div>`;
+    D.Units.filter(u => u.prop_id === p.prop_id).forEach(u => {
+      h += `<div class="u">${esc(u.name)}</div>` + days.map(d => {
+        const b = D.Bookings.find(x => x.unit_id === u.unit_id && d10(x.check_in) <= d && d10(x.check_out) > d);
+        const cls = b ? (d10(b.check_out) <= t ? 'out' : d10(b.check_in) <= t ? 'in' : 'fut') : '';
+        return `<div class="c ${cls} ${d === t ? 'today' : ''}" title="${esc(b ? label(b) + ' ' + d10(b.check_in) + ' to ' + d10(b.check_out) : 'Available ' + d)}"></div>`;
+      }).join('');
+    });
+  });
+  return h + '</div>';
+}
+
+function propPage() {
+  if (!propSel || !prop(propSel).prop_id) propSel = (D.Properties[0] || {}).prop_id;
+  const p = prop(propSel), us = D.Units.filter(u => u.prop_id === p.prop_id);
+  const rates = D.Rates.filter(r => r.prop_id === p.prop_id), rv = D.Reviews.filter(r => r.prop_id === p.prop_id);
+  const t = today(), next = Array.from({ length: 14 }, (_, i) => addDay(t, i));
+  const list = D.Properties.map(x => `<div class="item ${x.prop_id === propSel ? 'on' : ''}" data-p="${esc(x.prop_id)}"><b>${esc(x.name)}</b><br><span class="note">${esc(x.type)} · ${esc(x.area)}</span></div>`).join('');
+  const avail = us.map(u => `<tr><td>${esc(u.name)}</td>${next.map(d => { const bk = D.Bookings.some(x => x.unit_id === u.unit_id && d10(x.check_in) <= d && d10(x.check_out) > d); return `<td style="background:${bk ? '#9aa9c7' : '#cfe8d2'};padding:2px;text-align:center;font-size:11px">${d.slice(8)}</td>`; }).join('')}</tr>`).join('');
+  return `<div class="split"><div>${list}</div><div>
+  <div class="card"><div class="btns" style="margin:0"><h2 style="margin:0;flex:1">${esc(p.name)}</h2><span class="score">${esc(avg(p.prop_id) || '–')}</span></div>
+  <div class="note">${esc(p.type)} · ${esc(p.area)}, Berat, Albania · sleeps ${esc(p.sleeps)} · simulated listing, modelled on ${esc(p.modelled_on)}</div>
+  <div class="chips" style="margin-top:8px">${String(p.amenities).split(';').map(a => `<span>${esc(a.trim())}</span>`).join('')}</div>
+  <p>Check-in from ${esc(p.check_in)}, check-out until ${esc(p.check_out)}. House rules: ${esc(p.house_rules)}.</p></div>
+  <div class="card" style="margin-top:12px"><h3>Rooms and rates</h3><div class="scroll"><table><tr><th>Room</th><th>Beds</th><th>Max</th>${rates.map(r => `<th>${esc(r.plan_name)}</th>`).join('')}</tr>
+  ${us.map(u => `<tr><td><b>${esc(u.name)}</b></td><td>${esc(u.beds)}</td><td>${esc(u.max_guests)}</td>${rates.map(r => `<td>EUR ${Math.round(Number(u.base_price_eur) * Number(r.price_factor))}</td>`).join('')}</tr>`).join('')}</table></div>
+  <div class="note" style="margin-top:6px">${rates.map(r => esc(r.plan_name) + ': ' + esc(r.cancellation) + ', ' + esc(r.payment)).join(' · ') || 'Load demo data in Simulate to see rate plans.'}</div></div>
+  <div class="card" style="margin-top:12px"><h3>Availability, next 14 days</h3><div class="scroll"><table><tr><th></th>${next.map(d => `<th>${d.slice(8)}</th>`).join('')}</tr>${avail}</table></div><div class="note">Green is free, grey-blue is booked.</div></div>
+  <div class="card" style="margin-top:12px"><h3>Guest reviews</h3>${rv.map(r => `<div style="margin-bottom:6px"><span class="score">${esc(r.score)}</span> <b>${esc(r.guest)}</b> <span class="note">${esc(d10(r.date))}</span><br>${esc(r.text)}</div>`).join('') || '<p class="note">No reviews yet.</p>'}</div></div></div>`;
+}
+
+function reservations() {
+  let rows = D.Bookings.slice().sort((a, b) => d10(a.check_in) < d10(b.check_in) ? 1 : -1);
+  if (resFilter) rows = rows.filter(b => b.status === resFilter);
+  if (resSearch) rows = rows.filter(b => (label(b) + b.booking_id).toLowerCase().includes(resSearch.toLowerCase()));
+  const sts = [...new Set(D.Bookings.map(b => b.status))];
+  return `<h2>Reservations (${rows.length})</h2><div class="btns" style="margin:0 0 10px"><select id="rf"><option value="">All statuses</option>${sts.map(s => `<option ${s === resFilter ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select><input id="rs" placeholder="Search guest or property" value="${esc(resSearch)}"></div>
+  <div class="card scroll"><table><tr><th>ID</th><th>Guest</th><th>Property, room</th><th>In</th><th>Out</th><th>Nights</th><th>Channel</th><th>Plan</th><th>EUR</th><th>Payment</th><th>Status</th></tr>
+  ${rows.map(b => `<tr><td>${esc(b.booking_id)}</td><td>${esc(guest(b.guest_id).name)}</td><td>${esc(where(b.unit_id))}</td><td>${esc(d10(b.check_in))}</td><td>${esc(d10(b.check_out))}</td><td>${nights(b)}</td><td>${esc(b.channel)}</td><td>${esc(b.rate_plan)}</td><td>${esc(b.total_eur)}</td><td>${esc(b.payment)}</td><td><span class="tag">${esc(b.status)}</span></td></tr>`).join('')}</table></div>`;
+}
+
+function guestsView() {
+  if (!guestSel) guestSel = (D.Guests[0] || {}).guest_id;
+  const g = guest(guestSel), st = D.Bookings.filter(b => b.guest_id === guestSel);
+  return `<div class="split"><div>${D.Guests.map(x => `<div class="item ${x.guest_id === guestSel ? 'on' : ''}" data-g="${esc(x.guest_id)}"><b>${esc(x.name)}</b> <span class="tag">${esc(x.writes_in)}</span><br><span class="note">${esc(x.country)}</span></div>`).join('')}</div>
+  <div class="card"><h2>${esc(g.name)}</h2><div class="note">${esc(g.country)} · writes in ${esc(g.writes_in)} · ${esc(g.persona)} · ${esc(g.note)}</div>
+  <h3 style="margin-top:10px">Stays (${st.length})</h3><table><tr><th>ID</th><th>Where</th><th>Dates</th><th>EUR</th><th>Status</th></tr>${st.map(b => `<tr><td>${esc(b.booking_id)}</td><td>${esc(where(b.unit_id))}</td><td>${esc(d10(b.check_in))} to ${esc(d10(b.check_out))}</td><td>${esc(b.total_eur)}</td><td>${esc(b.status)}</td></tr>`).join('')}</table></div></div>`;
+}
+
+function arta() {
+  const t = today(), tm = addDay(t, 1);
+  const li = a => a.length ? a.map(x => `<li>${x}</li>`).join('') : '<li class="note">None</li>';
+  const done = [
+    ...D.Approvals.filter(a => a.status !== 'waiting' && d10(a.decided_at) === t).map(a => `${esc(a.type)} ${esc(a.approval_id)} ${esc(a.status)}`),
+    ...D.Issues.filter(i => i.status === 'closed' && d10(i.closed) === t).map(i => `Issue ${esc(i.issue_id)} closed: ${esc(i.summary)}`),
+    ...D.Bookings.filter(b => d10(b.check_in) === t).map(b => `Check-in: ${esc(label(b))}`),
+    ...D.Bookings.filter(b => d10(b.check_out) === t).map(b => `Check-out: ${esc(label(b))}`)];
+  const tom = [
+    ...D.Bookings.filter(b => d10(b.check_in) === tm).map(b => `Arrival: ${esc(label(b))}`),
+    ...D.Bookings.filter(b => d10(b.check_out) === tm).map(b => `Departure: ${esc(label(b))}`),
+    ...D.Jobs.filter(j => d10(j.slot) === tm).map(j => `${esc(j.type)} ${esc(j.job_id)} at ${esc(String(j.slot).slice(11))} (${esc(j.status)})`)];
+  const ins = D.Lessons.filter(l => l.status === 'approved');
+  return `<h2>Arta · End-of-day review, ${esc(t)}</h2><p class="sample">Your daily review, around 22:00 to 23:00. Decide the cards below. Your note on each card becomes an instruction the agents follow tomorrow.</p>
+  <h3>Waiting for your decision (${waiting().length})</h3><div class="grid">${waiting().map(approvalCard).join('') || '<p class="note">Nothing waiting.</p>'}</div>
+  <div class="grid" style="margin-top:14px"><div class="card"><h3>Done today</h3><ul>${li(done)}</ul><h3>Still open</h3><ul>${li(openIssues().map(i => esc(i.issue_id + ' ' + i.urgency + ' ' + i.summary)))}</ul></div>
+  <div class="card"><h3>Tomorrow, ${esc(tm)}</h3><ul>${li(tom)}</ul><div class="btns"><button class="b" id="eod">Ask Arta for a written summary (1 AI call)</button></div><div id="eodtxt" class="note" style="margin-top:6px"></div></div></div>
+  <h2 style="margin-top:18px">Standing instructions for the agents (${ins.length})</h2>
+  <div class="card"><div class="btns" style="margin:0 0 8px"><select id="insag"><option>All</option><option>Elira</option><option>Dritan</option><option>Arta</option><option>Besi</option><option>Nora</option></select><input id="instxt" placeholder="New instruction, e.g. Refunds under EUR 20 for late cleaning: propose them straight away" style="flex:1 1 260px"><button class="b go" id="insadd">Add</button></div>
+  ${ins.map(l => `<div><span class="tag">${esc(l.agent)}</span> ${esc(l.rule)} <span class="note">${esc(l.evidence)}</span></div>`).join('') || '<p class="note">None yet.</p>'}</div>`;
+}
+
+function simulate() {
+  const cost = D.Costs.reduce((s, c) => s + Number(c.usd || 0), 0), calls = D.Costs.reduce((s, c) => s + Number(c.calls || 0), 0);
+  return `<h2>Simulation</h2><p class="sample">Simulated date ${esc(today())}. Each run uses an in-house stay. Guests write in English or Albanian. Nothing goes to real people.</p>
+  <div class="grid"><div class="card"><h3>1. Smooth</h3>Guest asks a normal question. Elira answers.<div class="btns"><button class="b go" data-run="smooth">Run (1 AI call)</button></div></div>
+  <div class="card"><h3>2. Issue</h3>Hot water, Wi-Fi or a gas smell. Dritan logs it and sends safe steps. Nothing is booked before you approve.<div class="btns"><button class="b go" data-run="issue">Run (1 AI call)</button></div></div>
+  <div class="card"><h3>3. Refund</h3>Guest wants money back. Elira tells the guest it will be resolved before check-out and proposes an amount to you; it waits for your evening review.<div class="btns"><button class="b go" data-run="refund">Run (2 AI calls)</button></div></div></div>
+  <div class="card" style="margin-top:14px"><h3>Simulated date and data</h3><div class="btns" style="margin:0"><button class="b" data-day="-1">Day −1</button><button class="b" data-day="1">Day +1</button><button class="b" id="seed">${D.Rates.length ? 'Demo data loaded' : 'Load full demo data (more stays, rate plans, reviews)'}</button></div>
+  <div class="note" style="margin-top:6px">AI so far: ${calls} calls, about $${cost.toFixed(4)} (estimate). Daily cap ${esc(S('daily_call_cap') || 60)} calls, $${esc(S('daily_spend_cap_usd') || 1)}.</div></div>`;
+}
+
+const V = {
+  Owner() {
+    const t = today(), occ = D.Properties.map(p => {
+      const us = D.Units.filter(u => u.prop_id === p.prop_id), n = us.filter(u => inHouse().some(b => b.unit_id === u.unit_id)).length;
+      const pc = us.length ? Math.round(100 * n / us.length) : 0;
+      return `<div class="occ"><span>${esc(p.name)}</span><span class="bar"><i style="width:${pc}%"></i></span><span>${pc}%</span></div>`;
+    }).join('');
+    const recent = D.Chats.filter(m => ['Elira', 'Dritan', 'Arta', 'Besi', 'Nora'].includes(m.sender)).slice(-5).reverse();
+    return `<div class="kpis"><div class="kpi"><b>${D.Bookings.filter(b => d10(b.check_in) === t).length}</b>arrivals today</div><div class="kpi"><b>${inHouse().length}</b>stays in house</div><div class="kpi"><b>${D.Bookings.filter(b => d10(b.check_out) === t).length}</b>departures</div><div class="kpi"><b>${openIssues().length}</b>open issues</div><div class="kpi"><b>${waiting().length}</b>wait for you</div></div>
+    <div class="grid"><div class="card"><h3>Occupancy tonight</h3>${occ}</div><div class="card"><h3>Latest agent replies</h3>${recent.map(m => `<div style="margin-bottom:6px"><span class="tag">${esc(m.sender)}</span>${esc(m.text)}</div>`).join('') || '<p class="note">None yet. Say a name with the mic on, or run a simulation.</p>'}</div></div>`;
+  },
+  Calendar() { return `<h2>Calendar</h2><p class="sample">Dark blue: in house. Light blue: coming. Grey-blue: past. Orange outline: today.</p><div class="card scroll">${calendar()}</div>`; },
+  Reservations: reservations,
+  Properties: propPage,
+  Guests: guestsView,
+  Elira() { return `<h2>Elira · Guest Host</h2>${chatList()}`; },
+  Dritan() {
+    const col = (u, t) => `<div><h3>${t}</h3>${openIssues().filter(i => i.urgency === u).map(i => { const b = booking(i.booking_id); return `<div class="card" style="margin-bottom:8px"><span class="tag">${esc(i.status)}</span><b>${esc(i.category)}</b><br>${esc(i.summary)}<br><span class="note">${esc(b ? label(b) : '')}</span></div>`; }).join('') || '<p class="note">None.</p>'}</div>`;
+    const jobs = D.Jobs.map(j => `<tr><td>${esc(j.job_id)}</td><td>${esc(j.type)}</td><td>${esc((D.Contractors.find(c => c.contractor_id === j.contractor_id) || {}).name || '')}</td><td>${esc(j.slot)}</td><td>${esc(j.est_cost_eur)}</td><td>${esc(j.status)}</td></tr>`).join('');
+    return `<h2>Dritan · Operations</h2><div class="grid">${col('emergency', 'Emergency')}${col('urgent', 'Urgent')}${col('routine', 'Routine')}</div>
+    <h2 style="margin-top:18px">Jobs and cleaning</h2><div class="card scroll"><table><tr><th>Job</th><th>Type</th><th>Who</th><th>Slot</th><th>EUR</th><th>Status</th></tr>${jobs}</table></div>`;
+  },
+  Arta: arta,
+  Besi() { return `<h2>Besi · QA</h2><p class="sample">Sample rows. Real scores come from simulation runs.</p><div class="card scroll"><table><tr><th>Run</th><th>Scenario</th><th>Agent</th><th>Check</th><th>Result</th></tr>${D.Scores.map(s => `<tr><td>${esc(s.run_id)}</td><td>${esc(s.scenario_id)}</td><td>${esc(s.agent)}</td><td>${esc(s.check)}</td><td><b>${esc(s.result)}</b></td></tr>`).join('')}</table></div>`; },
+  Nora() {
+    return `<h2>Nora · Observer</h2><div class="card"><h3>Workflow report (from the Sheet)</h3><ul><li>${openIssues().length} issues open, ${waiting().length} decisions waiting, ${personChats().length} chats held by a person.</li><li>Ask Nora by voice or text: "Nora, how smooth was today?"</li></ul></div>
+    <h2 style="margin-top:18px">Lessons and instructions</h2><div class="grid">${D.Lessons.map(l => `<div class="card"><span class="tag">${esc(l.agent)}</span><span class="tag">${esc(l.status)}</span><br><b>${esc(l.rule)}</b><br><span class="note">${esc(l.evidence)}</span>${l.status === 'proposed' ? `<div class="btns"><button class="b go" data-l="approved" data-id="${esc(l.lesson_id)}">Approve</button><button class="b" data-l="rejected" data-id="${esc(l.lesson_id)}">Reject</button></div>` : ''}</div>`).join('')}</div>`;
+  },
+  Simulate: simulate
+};
+
+function render() {
+  nav();
+  const y = window.scrollY;
+  $('main').innerHTML = (S('data_mode') === 'SAMPLE' ? '<p class="sample">Simulated data. Simulated date: ' + esc(today()) + '.</p>' : '') + V[view]();
+  window.scrollTo(0, y);
+}
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-v],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],#seed,#eod,#insadd'); if (!t) return;
+  const ds = t.dataset;
+  if (ds.v) { view = ds.v; render(); }
+  else if (ds.c) { sel = ds.c; render(); }
+  else if (ds.p) { propSel = ds.p; render(); }
+  else if (ds.g) { guestSel = ds.g; render(); }
+  else if (ds.a) { const amt = $('amt-' + ds.id), nt = $('note-' + ds.id); call('decideApproval', ds.id, ds.a, amt ? amt.value : '', nt ? nt.value : ''); }
+  else if (ds.mode) call('setChatMode', ds.b, ds.mode);
+  else if (ds.l) call('reviewLesson', ds.id, ds.l);
+  else if (ds.run) { toast('Running… the agents are thinking'); call('runScenario', ds.run, view === 'Elira' ? sel : ''); }
+  else if (ds.day) call('setSimDate', addDay(today(), Number(ds.day)));
+  else if (ds.send) { const r = $('reply'); call('sendAsPerson', ds.send, r ? r.value : ''); }
+  else if (t.id === 'seed') { toast('Adding demo data…'); call('seedMore'); }
+  else if (t.id === 'eod') { toast('Arta is writing…'); google.script.run.withSuccessHandler(r => { D = r.data; $('eodtxt') && ($('eodtxt').textContent = r.summary); speak(r.summary, 'Arta'); }).withFailureHandler(er => toast(er.message, true)).endOfDay(true); }
+  else if (t.id === 'insadd') call('addInstruction', $('insag').value, $('instxt').value);
+});
+document.addEventListener('change', e => { if (e.target.id === 'rf') { resFilter = e.target.value; render(); } });
+document.addEventListener('input', e => { if (e.target.id === 'rs') { resSearch = e.target.value; clearTimeout(input.h); input.h = setTimeout(() => { render(); const r = $('rs'); if (r) { r.focus(); r.setSelectionRange(r.value.length, r.value.length); } }, 400); } });
+function input() {}
+
+/* ---------- voice: name routing in code, model only after a name is heard ---------- */
+const NAMES = { Elira: ['elira', 'elire', 'eliri', 'elira,'], Dritan: ['dritan', 'dritani', 'dritane', 'dritam'], Arta: ['arta', 'arte', 'arda', 'artah'], Besi: ['besi', 'bessi', 'bezi', 'besim'], Nora: ['nora', 'nore', 'norah', 'nura'] };
+const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9\s]/g, ' ');
+let lastAgent = '', lastAt = 0, rec = null, micOn = false, speaking = false, langIdx = 0, gotSpeech = false, busy = false;
+function route(text) {
+  const w = norm(text).split(/\s+/).filter(Boolean);
+  for (let i = 0; i < Math.min(w.length, 5); i++) for (const a in NAMES) if (NAMES[a].includes(w[i])) return { agent: a, text: text.split(/\s+/).filter((_, j) => j !== i).join(' ').replace(/^[,.\s]+/, '') || 'What is going on?' };
+  if (lastAgent && Date.now() - lastAt < 30000) return { agent: lastAgent, text };
+  return null;
+}
+function curLang() { const v = $('lang').value; return v === 'auto' ? ['en-US', 'sq-AL'][langIdx] : v; }
+function startRec() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { toast('This browser has no speech recognition. Use Chrome.', true); micOn = false; micUi(); return; }
+  rec = new SR(); rec.continuous = true; rec.interimResults = false; rec.lang = curLang();
+  rec.onresult = e => { for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) { gotSpeech = true; heard(e.results[i][0].transcript); } };
+  rec.onerror = e => { $('heard').textContent = 'Mic: ' + e.error + (e.error === 'not-allowed' || e.error === 'service-not-allowed' ? ' (the browser blocks speech recognition inside this Apps Script page)' : ''); if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { micOn = false; micUi(); } };
+  rec.onend = () => { if (micOn && !speaking && !busy) { if ($('lang').value === 'auto' && !gotSpeech) langIdx ^= 1; gotSpeech = false; setTimeout(() => { if (micOn && !speaking) { try { startRec(); } catch (x) {} } }, 200); } };
+  try { rec.start(); } catch (x) {}
+}
+function micUi() { const b = $('mic'); b.textContent = micOn ? 'Mic: ON (listening)' : 'Mic: OFF'; b.className = 'b' + (micOn ? ' on' : ''); b.setAttribute('aria-pressed', micOn); }
+$('mic').onclick = () => { micOn = !micOn; micUi(); if (micOn) { gotSpeech = false; $('heard').textContent = 'Starting the microphone…';
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) navigator.mediaDevices.getUserMedia({ audio: true }).then(s => { s.getTracks().forEach(t => t.stop()); $('heard').textContent = 'Microphone access OK. Listening…'; }).catch(er => { $('heard').textContent = 'Microphone blocked: ' + er.name + '. Apps Script pages cannot use the mic in some browsers; use the voice page link instead.'; micOn = false; micUi(); });
+    else { $('heard').textContent = 'This page cannot reach the microphone (browser sandbox).'; micOn = false; micUi(); }
+    startRec(); } else { $('heard').textContent = ''; try { rec && rec.stop(); } catch (x) {} speechSynthesis.cancel(); } };
+function heard(t) {
+  $('heard').textContent = 'Heard (' + (rec ? rec.lang : '') + '): ' + t;
+  const r = route(t);
+  if (!r) { $('heard').textContent += '  — no agent name, ignored (no AI call)'; return; }
+  ask(r.agent, r.text);
+}
+function ask(agent, text) {
+  if (busy) return; busy = true; lastAgent = agent; lastAt = Date.now();
+  $('say').style.display = 'block'; $('say').textContent = agent + ' is thinking…';
+  google.script.run.withSuccessHandler(r => {
+    busy = false; D = r.data; lastAt = Date.now(); render();
+    $('say').innerHTML = '<b>' + esc(r.agent) + ':</b> ' + esc(r.reply) + (r.cached ? ' <span class="note">(saved answer, no AI call)</span>' : '');
+    speak(r.reply, r.agent);
+  }).withFailureHandler(e => { busy = false; $('say').textContent = ''; toast(e.message || String(e), true); resume(); }).askAgent(agent, text, view === 'Elira' ? sel : '');
+}
+function isSq(t) { return /[ëç]|\b(është|faleminderit|nuk|për|një|dhe|ju lutem|mirë|ose|shumë|nesër|dhomë)\b/i.test(t); }
+const GENDER = { Elira: 'f', Arta: 'f', Nora: 'f', Dritan: 'm', Besi: 'm' };
+const TUNE = { Elira: { p: 1.12, r: 1.0 }, Arta: { p: 1.0, r: 1.03 }, Nora: { p: 1.22, r: 0.97 }, Dritan: { p: 0.82, r: 0.98 }, Besi: { p: 0.68, r: 0.94 } };
+const FEM = /samantha|karen|moira|tessa|serena|fiona|allison|ava\b|susan|zira|aria|jenny|libby|sonia|female|victoria|kate|emma|amelie|joanna|salli|ioana|vicki|nicky/i;
+const MALE = /daniel|alex\b|fred|oliver|tom\b|guy|davis|ryan|thomas|\bmale\b|arthur|james|brian|rishi|aaron|eddy|reed|rocko|ralph/i;
+function voiceScore(v, g) {
+  const n = v.name + ' ' + v.voiceURI; let s = 0;
+  if (/natural|neural|premium|enhanced|online/i.test(n)) s += 4;
+  if (g === 'f') s += FEM.test(n) ? 5 : 0, s -= MALE.test(n) ? 6 : 0;
+  if (g === 'm') s += MALE.test(n) ? 5 : 0, s -= FEM.test(n) ? 6 : 0;
+  if (/^en-(gb|us)/i.test(v.lang)) s += 1;
+  if (!v.localService) s += 1;
+  return s;
+}
+function pickVoice(agent, sq) {
+  const vs = speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().replace('_', '-').startsWith(sq ? 'sq' : 'en'));
+  if (!vs.length) return null;
+  const g = GENDER[agent], sorted = vs.slice().sort((a, b) => voiceScore(b, g) - voiceScore(a, g));
+  const top = sorted.filter(v => voiceScore(v, g) === voiceScore(sorted[0], g));
+  return top[Object.keys(GENDER).indexOf(agent) % top.length] || sorted[0];
+}
+const EL_ON = false; // ElevenLabs voices: switched off until Robo says to turn them on
+const CLOSE_EN = ' Anything else I can help you with?', CLOSE_SQ = " A mund t'ju ndihmoj me diçka tjetër?";
+let curAudio = null;
+function playEL(parts, agent, i, sq) {
+  if (i >= parts.length) { speaking = false; resume(); return; }
+  const a = new Audio('data:audio/mpeg;base64,' + parts[i].audio); curAudio = a;
+  a.onended = a.onerror = () => playEL(parts, agent, i + 1, sq);
+  a.play().catch(() => { speaking = false; resume(); });
+}
+function speak(text, agent) {
+  if (!text || !$('vo').checked) { resume(); return; }
+  if (!EL_ON) { speakBrowser(text, agent || lastAgent || 'Arta'); return; }
+  agent = agent || lastAgent || 'Arta';
+  const sq = isSq(text), close = sq ? CLOSE_SQ : CLOSE_EN;
+  let body = text, tail = '';
+  if (text.endsWith(close.trim())) { body = text.slice(0, text.length - close.trim().length).trim(); tail = close.trim(); }
+  speaking = true; try { rec && rec.stop(); } catch (x) {}
+  if (curAudio) { try { curAudio.pause(); } catch (x) {} }
+  speechSynthesis && speechSynthesis.cancel();
+  $('heard').textContent = agent + ' is preparing the voice…';
+  const got = [], jobs = [body].concat(tail ? [tail] : []);
+  let left = jobs.length, failed = null;
+  jobs.forEach((t, idx) => google.script.run.withSuccessHandler(r => {
+    if (r.error) failed = failed || r.error; else got[idx] = r;
+    if (--left === 0) done();
+  }).withFailureHandler(e => { failed = failed || (e.message || String(e)); if (--left === 0) done(); }).speakEL(agent, t, sq));
+  function done() {
+    if (failed || got.some(x => !x)) { $('heard').textContent = 'Natural voice unavailable (' + failed + '), using the browser voice.'; speakBrowser(text, agent); return; }
+    $('heard').textContent = 'Voice: ElevenLabs for ' + agent + (got.every(x => x.cached) ? ' (cached, no cost)' : '');
+    playEL(got, agent, 0, sq);
+  }
+}
+function speakBrowser(text, agent) {
+  if (!text || !window.speechSynthesis) { speaking = false; resume(); return; }
+  speechSynthesis.cancel();
+  agent = agent || lastAgent || 'Arta';
+  const u = new SpeechSynthesisUtterance(text), sq = isSq(text), t = TUNE[agent] || { p: 1, r: 1 };
+  u.lang = sq ? 'sq-AL' : 'en-US'; u.pitch = t.p; u.rate = t.r;
+  const v = pickVoice(agent, sq) || (sq ? pickVoice(agent, false) : null);
+  if (v) { u.voice = v; u.lang = v.lang; }
+  $('heard').textContent = (v ? 'Voice for ' + agent + ': ' + v.name : 'No matching voice found; using the default voice') + (sq && v && !v.lang.toLowerCase().startsWith('sq') ? ' (no Albanian voice installed, English voice reads it)' : '');
+  speaking = true; try { rec && rec.stop(); } catch (x) {}
+  u.onend = u.onerror = () => { speaking = false; resume(); };
+  speechSynthesis.speak(u);
+}
+function resume() { if (micOn && !speaking && !busy) { try { startRec(); } catch (x) {} } }
+
+$('send').onclick = () => { const tx = $('txt').value.trim(); if (!tx) return; const r = route(tx) || { agent: $('to').value, text: tx }; $('txt').value = ''; ask(r.agent, r.text); };
+$('txt').addEventListener('keydown', e => { if (e.key === 'Enter') $('send').click(); });
+$('pause').onclick = () => call('setPaused', !paused());
+google.script.run.withSuccessHandler(r => { D = r; render(); })
+  .withFailureHandler(e => { $('main').textContent = 'Could not load the Sheet: ' + (e.message || e); }).getAll();
+}
+</script>
+</body>
+</html>
