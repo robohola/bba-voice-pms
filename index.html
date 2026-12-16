@@ -285,7 +285,7 @@ const V = {
       const pc = us.length ? Math.round(100 * n / us.length) : 0;
       return `<div class="occ"><span>${esc(p.name)}</span><span class="bar"><i style="width:${pc}%"></i></span><span>${pc}%</span></div>`;
     }).join('');
-    const recent = D.Chats.filter(m => ['Elira', 'Dritan', 'Arta', 'Besi', 'Nora'].includes(m.sender)).slice(-5).reverse();
+    const seen = {}, recent = D.Chats.filter(m => ['Elira', 'Dritan', 'Arta', 'Besi', 'Nora'].includes(m.sender) && String(m.text || '').length >= 15).filter(m => { const k = m.sender + '|' + m.text; if (seen[k]) return false; seen[k] = 1; return true; }).slice(-5).reverse();
     return `<div class="kpis"><div class="kpi"><b>${D.Bookings.filter(b => d10(b.check_in) === t).length}</b>arrivals today</div><div class="kpi"><b>${inHouse().length}</b>stays in house</div><div class="kpi"><b>${D.Bookings.filter(b => d10(b.check_out) === t).length}</b>departures</div><div class="kpi"><b>${openIssues().length}</b>open issues</div><div class="kpi"><b>${waiting().length}</b>wait for you</div></div>
     <div class="grid"><div class="card"><h3>Occupancy tonight</h3>${occ}</div><div class="card"><h3>Latest agent replies</h3>${recent.map(m => `<div style="margin-bottom:6px"><span class="tag">${esc(m.sender)}</span>${esc(m.text)}</div>`).join('') || '<p class="note">None yet. Say a name with the mic on, or run a simulation.</p>'}</div></div>`;
   },
