@@ -131,7 +131,7 @@ if (!(window.google && google.script && google.script.run)) {
 <script>
 {
 let D = null, view = 'Owner', emp = 'Alice', sel = '', propSel = '', guestSel = '', resFilter = '', resSearch = '';
-const VIEWS = ['Decisions', 'Owner', 'Chats', 'Calendar', 'Reservations', 'Properties', 'Guests', 'Simulate'];
+const VIEWS = ['Decisions', 'Reports', 'Playbooks', 'Owner', 'Chats', 'Calendar', 'Reservations', 'Properties', 'Guests', 'Simulate'];
 const EMPS = ['Emma', 'Daniel', 'Alice', 'Ben', 'Nora'];
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -179,10 +179,15 @@ function precedent(a) {
   const rec = ok.length / old.length >= 0.66 && Number(a.amount_eur) <= avg * 1.5 + 1 ? 'Suggestion: approve, it is in line with your earlier decisions.' : (no.length / old.length >= 0.66 ? 'Suggestion: reject, you usually reject this.' : 'Suggestion: your earlier decisions are mixed, so look at the case.');
   return { txt: 'Earlier ' + a.type + ' cases: ' + ok.length + ' approved' + (avg ? ' (average EUR ' + avg + ')' : '') + ', ' + no.length + ' rejected.', rec };
 }
+const clr = r => String(r || '').replace(/^\[sim\]\s*/, '');
 function decisionCard(a) {
+  if (a.type === 'conflict') { const b0 = booking(a.booking_id), id0 = esc(a.approval_id), sm = /^\[sim\]/.test(a.reason || '');
+    return `<div class="card hot"><span class="tag">CONFLICT</span>${sm ? '<span class="tag">simulated</span>' : ''} ${esc(b0 ? label(b0) : '')}<br><span class="note">${esc(a.proposed_by)}: ${esc(clr(a.reason))}</span>
+    <textarea id="note-d${id0}" placeholder="Instruction for the agents (optional)" style="margin-top:6px"></textarea>
+    <div class="btns"><button class="b go" data-a="rejected" data-px="d" data-id="${id0}">Keep the earlier decision</button><button class="b" data-a="approved" data-px="d" data-id="${id0}">Allow the new proposal</button><button class="b" data-open="${esc(a.booking_id)}">Open guest chat</button></div></div>`; }
   const b = booking(a.booking_id), p = precedent(a), id = esc(a.approval_id), iss = D.Issues.find(i => i.booking_id === a.booking_id && i.status !== 'closed');
   return `<div class="card hot"><span class="tag">${esc(String(a.type).toUpperCase())}</span><b>EUR ${esc(a.amount_eur)}</b> · ${esc(b ? label(b) : '')}<br>
-  <span class="note">${esc(a.proposed_by)} proposes: ${esc(a.reason)}${iss ? ' · issue ' + esc(iss.issue_id) + ' (' + esc(iss.urgency) + ')' : ''}</span><br>
+  <span class="note">${/^\[sim\]/.test(a.reason || '') ? '<span class="tag">simulated case</span> ' : ''}${esc(a.proposed_by)} proposes: ${esc(clr(a.reason))}${iss ? ' · issue ' + esc(iss.issue_id) + ' (' + esc(iss.urgency) + ')' : ''}</span><br>
   <span class="note">${esc(p.txt)} <b>${esc(p.rec)}</b></span>
   <textarea id="note-d${id}" placeholder="Your instruction for the agents from now on (optional, saved as a lesson)" style="margin-top:6px"></textarea>
   <div class="btns"><button class="b go" data-a="approved" data-px="d" data-id="${id}">Approve</button>
@@ -205,7 +210,7 @@ function decisions() {
 }
 function approvalCard(a) {
   const b = booking(a.booking_id);
-  return `<div class="card hot"><span class="tag">${esc(String(a.type).toUpperCase())}</span><b>EUR ${esc(a.amount_eur)}</b> · ${esc(b ? label(b) : '')}<br>${esc(a.proposed_by)}: ${esc(a.reason)}
+  return `<div class="card hot"><span class="tag">${esc(String(a.type).toUpperCase())}</span><b>EUR ${esc(a.amount_eur)}</b> · ${esc(b ? label(b) : '')}<br>${esc(a.proposed_by)}: ${esc(clr(a.reason))}
   <textarea id="note-${esc(a.approval_id)}" placeholder="Your instruction for the agents next time (optional)" style="margin-top:6px"></textarea>
   <div class="btns"><button class="b go" data-a="approved" data-id="${esc(a.approval_id)}">Approve</button>
   <input class="amt" id="amt-${esc(a.approval_id)}" type="number" min="0" placeholder="EUR" aria-label="New amount">
@@ -350,12 +355,37 @@ const SIMS = {
   language: ['Albanian and English mixed', 'Message mixes both languages. Emma picks the right one.', 1],
   contractor: ['Contractor no-show', 'Plumber never came. Daniel arranges another after approval.', 2],
   heatwave: ['Heatwave, AC failure', 'AC dead at 38 degrees. Cooling tips, repair waits for approval.', 2],
+  random: ['Random mixed case', 'Several problems at once, random guest, language and contractor behaviour. Weighted to bookings and things breaking.', 3],
+  conflict: ['Conflict check', 'Employees try to break the rules: act after your decision, duplicate offers, two offers, promise money. No AI call.', 0],
+  wrongdates: ['Wrong booking dates', 'Dates in the booking are wrong. Emma checks the data.', 1],
+  payment: ['Payment charged twice', 'Card charged twice. Refund waits on Decisions.', 2],
+  extension: ['Extension request', 'Guest wants more nights. Emma checks, promises nothing.', 1],
+  noconfirm: ['No confirmation received', 'Emma checks the booking and resends.', 1],
+  followup: ['Guest not answered', 'Guest says nobody replied. Emma owns it and follows up.', 1],
+  appliance: ['Appliance broken', 'Fridge, washer or oven. Daniel logs it and gives tips.', 1],
+  plumbing: ['Plumbing / water', 'Blocked toilet or leak. Repair waits on Decisions.', 2],
+  electric: ['Electricity', 'Dead sockets, burnt smell. Safety first, repair waits.', 2],
+  lock: ['Door lock / key box', 'Guest cannot get in. Daniel gives backup steps.', 1],
   discount: ['Discount request', 'Guest asks for a discount. Amount waits on Decisions.', 1]
 };
 let autoT = null;
 function autoSet(on) { clearInterval(autoT); autoT = on ? setInterval(() => { if (!busy) call('runBatch', 1); }, 1800000) : null; }
 document.addEventListener('change', e => { if (e.target && e.target.id === 'auto') { try { localStorage.setItem('bba_auto', e.target.checked ? '1' : '0'); } catch (x) {} autoSet(e.target.checked); } });
 try { if (localStorage.getItem('bba_auto') === '1') autoSet(true); } catch (x) {}
+function reports() {
+  const R = (D.CaseReports || []).slice().reverse(), today0 = (D.CaseReports || []).filter(r => String(r.time).slice(0, 10) === String(R[0] ? R[0].time : '').slice(0, 10));
+  const closed = R.filter(r => /^Closed/.test(r.outcome)).length, bad = R.filter(r => /^Problem/.test(r.quality)).length;
+  const sims = (D.Lessons || []).filter(l => l.status === 'sim');
+  return `<h2>Nora: how each case was handled</h2><p class="sample">One line per case: who handled it, how long it took, how it ended, what went wrong and what Nora suggests. ${R.length} cases so far: ${closed} closed, ${R.length - closed} open, ${bad} with problems. <button class="b" id="eodrep">Daily report and stuck cases</button> <button class="b" id="fupb">Follow up silent guests</button></p>
+  <div id="eodout" class="card" style="display:none"></div>
+  ${R.slice(0, 40).map(r => `<div class="card"><span class="tag">${esc(r.case_type)}</span><span class="tag">${esc(r.handled_by)}</span><span class="tag">${esc(r.seconds)} s</span>${r.sim ? '<span class="tag">' + esc(r.sim) + '</span>' : ''} <b>${esc(r.booking_id)}</b> · ${esc(r.time)}<br><span class="note">${esc(r.outcome)}</span><br><span class="note">${/^Problem/.test(r.quality) ? '<b>' + esc(r.quality) + '</b>' : esc(r.quality)}</span><br><span class="note">Suggestion: ${esc(r.suggestion)}</span></div>`).join('') || '<p class="note">No case reports yet. Run a simulation.</p>'}
+  <h3 style="margin:16px 0 6px">Notes from the simulated owner <span class="tag">${sims.length}</span></h3><p class="note">Kept apart from your approved lessons. Agents do not use them.</p>${sims.slice(-10).reverse().map(l => `<div class="note">${esc(l.agent)}: ${esc(l.rule)} <i>(${esc(l.evidence)})</i></div>`).join('')}`;
+}
+function playbooks() {
+  const F = D.Flows || [];
+  return `<h2>Playbooks (${F.length})</h2><div class="card hot"><b>Rules that apply to every playbook</b><br><span class="note">One owner per case. Check earlier decisions before acting. Never promise money. Never mention the owner to a guest. Confirm with the guest, close the case, log the outcome for Nora. Money, safety and new situations go to Robo.</span></div>
+  <div class="grid">${F.map(f => { const ls = (D.Lessons || []).filter(l => l.case_type === f.flow_id && l.status === 'approved'); return `<div class="card"><span class="tag">${esc(f.owner)}</span><b>${esc(f.situation)}</b> <span class="note">${esc(f.flow_id)}</span><br><span class="note"><b>Steps:</b> ${esc(f.steps)}<br><b>Alone:</b> ${esc(f.alone)}<br><b>Hand to:</b> ${esc(f.hand_to)}<br><b>Robo when:</b> ${esc(f.robo_when)}<br><b>Close:</b> ${esc(f.close)}</span>${ls.length ? '<br>' + ls.map(l => '<span class="note">Lesson: ' + esc(l.rule) + '</span>').join('<br>') : ''}</div>`; }).join('')}</div>`;
+}
 function simulate() {
   const cost = D.Costs.reduce((s, c) => s + Number(c.usd || 0), 0), calls = D.Costs.reduce((s, c) => s + Number(c.calls || 0), 0);
   return `<h2>Simulation</h2><p class="sample">Simulated date ${esc(today())}. Each run uses an in-house stay. Guests write in English or Albanian. Nothing goes to real people.</p>
@@ -395,6 +425,8 @@ const V = {
     return `<h2>Nora · Observer</h2><div class="card"><h3>Workflow report (from the Sheet)</h3><ul><li>${openIssues().length} issues open, ${waiting().length} decisions waiting, ${personChats().length} chats held by a person.</li><li>Ask Nora by voice or text: "Nora, how smooth was today?"</li></ul></div>
     <h2 style="margin-top:18px">Lessons and instructions</h2><div class="grid">${D.Lessons.map(l => `<div class="card"><span class="tag">${esc(l.agent)}</span><span class="tag">${esc(l.status)}</span><br><b>${esc(l.rule)}</b><br><span class="note">${esc(l.evidence)}</span>${l.status === 'proposed' ? `<div class="btns"><button class="b go" data-l="approved" data-id="${esc(l.lesson_id)}">Approve</button><button class="b" data-l="rejected" data-id="${esc(l.lesson_id)}">Reject</button></div>` : ''}</div>`).join('')}</div>`;
   },
+  Reports: reports,
+  Playbooks: playbooks,
   Simulate: simulate,
   Chats() { return `<h2>Guest chats</h2><p class="note">One chat per guest for everything: guest messages, employees, events and Robo.</p>${chatList()}`; }
 };
@@ -411,7 +443,7 @@ function render() {
 }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-v],[data-e],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],[data-askc],#seed,#eod,#insadd'); if (!t) return;
+  const t = e.target.closest('[data-v],[data-e],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],[data-askc],#seed,#eod,#insadd,#eodrep,#fupb'); if (!t) return;
   const ds = t.dataset;
   if (ds.v) { view = ds.v; render(); }
   else if (ds.e) { const w = $('wrap'), shut = w.classList.contains('col'); if (!shut && emp === ds.e) { w.classList.add('col'); $('dvb').textContent = '◀'; } else { w.classList.remove('col'); $('dvb').textContent = '▶'; } try { localStorage.setItem('bba_col', w.classList.contains('col') ? '1' : '0'); } catch (x) {} emp = ds.e; picked = ds.e; render(); }
@@ -428,6 +460,8 @@ document.addEventListener('click', e => {
   else if (ds.send) { const r = $('reply'), a = $('asw'); call('sendAsPerson', ds.send, r ? r.value : '', a ? a.value : 'Owner'); }
   else if (ds.askc) { askInChat(ds.askc); }
   else if (t.id === 'seed') { toast('Adding demo data…'); call('seedMore'); }
+  else if (t.id === 'eodrep') { toast('Nora is counting…'); google.script.run.withSuccessHandler(r => { D = r.data; render(); const el = $('eodout'); if (el) { el.style.display = 'block'; el.innerHTML = '<b>' + esc(r.report) + '</b><br>' + (r.stuck.length ? 'Stuck or waiting (Alice):<br>' + r.stuck.map(x => esc(x)).join('<br>') : 'No stuck cases.'); } }).withFailureHandler(er => toast(er.message, true)).endOfDay(false); }
+  else if (t.id === 'fupb') { google.script.run.withSuccessHandler(r => { D = r.data; render(); toast(r.followed.length ? 'Follow-up sent on ' + r.followed.join(', ') : 'No silent guest needs a follow-up yet.'); }).withFailureHandler(er => toast(er.message, true)).followUpSilent(); }
   else if (t.id === 'eod') { toast('Alice is writing…'); google.script.run.withSuccessHandler(r => { D = r.data; $('eodtxt') && ($('eodtxt').textContent = r.summary); speak(r.summary, 'Alice'); }).withFailureHandler(er => toast(er.message, true)).endOfDay(true); }
   else if (t.id === 'insadd') call('addInstruction', $('insag').value, $('instxt').value);
 });
