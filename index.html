@@ -100,8 +100,8 @@ td{border-bottom:1px solid var(--line);padding:6px;vertical-align:top}
     <button class="b" id="mic" aria-pressed="false">Mic: OFF</button>
     <select id="lang" aria-label="Speech language"><option value="auto">Auto EN/SQ</option><option value="en-US">English</option><option value="sq-AL">Shqip</option></select>
     <label class="note"><input type="checkbox" id="vo" checked style="min-height:auto"> Speak replies</label>
-    <select id="to" aria-label="Agent"><option>Arta</option><option>Elira</option><option>Dritan</option><option>Besi</option><option>Nora</option></select>
-    <input id="txt" placeholder="Type, or switch the mic on and say: Dritan, what is going on?" aria-label="Message">
+    <select id="to" aria-label="Agent"><option>Alice</option><option>Emma</option><option>Daniel</option><option>Ben</option><option>Nora</option></select>
+    <input id="txt" placeholder="Type, or switch the mic on and say: Daniel, what is going on?" aria-label="Message">
     <button class="b go" id="send">Send</button>
     <button class="b" id="stop" title="Stop the agent talking (Esc)">Stop talking (Esc)</button>
     <button class="b" id="pause">Pause all agents</button>
@@ -126,12 +126,10 @@ if (!(window.google && google.script && google.script.run)) {
   const mk = (ok, err) => new Proxy({}, { get: (t, fn) => fn === 'withSuccessHandler' ? f => mk(f, err) : fn === 'withFailureHandler' ? f => mk(ok, f) : (...a) => call(fn, a, ok, err) });
   window.google = { script: { run: mk() } };
 }
-</script>
-<script>
 {
-let D = null, view = 'Owner', emp = 'Arta', sel = '', propSel = '', guestSel = '', resFilter = '', resSearch = '';
+let D = null, view = 'Owner', emp = 'Alice', sel = '', propSel = '', guestSel = '', resFilter = '', resSearch = '';
 const VIEWS = ['Owner', 'Chats', 'Calendar', 'Reservations', 'Properties', 'Guests', 'Simulate'];
-const EMPS = ['Elira', 'Dritan', 'Arta', 'Besi', 'Nora'];
+const EMPS = ['Emma', 'Daniel', 'Alice', 'Ben', 'Nora'];
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const S = k => (D.Settings.find(r => r.key === k) || {}).value;
@@ -159,7 +157,7 @@ function call(fn, ...args) {
 }
 
 function nav() {
-  const n = { Arta: waiting().length, Nora: D.Lessons.filter(l => l.status === 'proposed').length };
+  const n = { Alice: waiting().length, Nora: D.Lessons.filter(l => l.status === 'proposed').length };
   $('nav').innerHTML = VIEWS.map(v => `<button data-v="${v}" class="${v === view ? 'on' : ''}">${v}</button>`).join('');
   window.__n = n;
   $('ban').style.display = paused() ? 'block' : 'none';
@@ -176,7 +174,7 @@ function approvalCard(a) {
   <button class="b" data-a="rejected" data-id="${esc(a.approval_id)}">Reject</button></div></div>`;
 }
 
-const STAFF = ['Elira', 'Dritan', 'Arta', 'Besi', 'Nora'], AGCOL = { Elira: '#c2185b', Dritan: '#1565c0', Arta: '#6a1b9a', Besi: '#00838f', Nora: '#ef6c00' };
+const STAFF = ['Emma', 'Daniel', 'Alice', 'Ben', 'Nora'], AGCOL = { Emma: '#c2185b', Daniel: '#1565c0', Alice: '#6a1b9a', Ben: '#00838f', Nora: '#ef6c00' };
 const dname = s => s === 'Owner' ? 'Robo' : s;
 /* classify one chat row: who wrote it and what kind of message it is */
 function kindOf(m, prevStaffToGuest) {
@@ -189,8 +187,8 @@ function kindOf(m, prevStaffToGuest) {
   return { cls: 'a', who: m.sender, tag: 'to guest' + (m.mode === 'person' ? ' · typed by Robo' : ''), col: m.sender };
 }
 function defaultAs(bid) {
-  const ms = D.Chats.filter(m => m.booking_id === bid && ['Elira', 'Dritan'].indexOf(m.sender) >= 0 && m.recipient !== 'Owner');
-  return ms.length ? ms[ms.length - 1].sender : 'Elira';
+  const ms = D.Chats.filter(m => m.booking_id === bid && ['Emma', 'Daniel'].indexOf(m.sender) >= 0 && m.recipient !== 'Owner');
+  return ms.length ? ms[ms.length - 1].sender : 'Emma';
 }
 function thread(bid) {
   const b = booking(bid); if (!b) return '<p class="note">Choose a chat.</p>';
@@ -206,8 +204,8 @@ function thread(bid) {
   return `<h3>${esc(label(b))}</h3><div class="note">${esc(b.channel)} · ${esc(b.rate_plan)} · ${esc(d10(b.check_in))} to ${esc(d10(b.check_out))} · EUR ${esc(b.total_eur)} · ${esc(b.payment)} · one chat for everything about this guest</div>
   <div class="chat" id="chatbox">${ms}</div>
   <textarea id="reply" rows="2" placeholder="Write here. Send it to the guest yourself, or ask an employee to do it." style="width:100%;margin-top:6px"></textarea>
-  <div class="btns"><label class="note">Send to guest as <select id="asw">${opt(['Elira', 'Dritan', 'Arta', 'Robo'], def)}</select></label><button class="b go" data-send="${esc(bid)}">Send to guest</button>
-  <label class="note">or ask <select id="askw">${opt(['Elira', 'Dritan', 'Arta'], def)}</select> to do it</label><button class="b" data-askc="${esc(bid)}">Ask employee</button>
+  <div class="btns"><label class="note">Send to guest as <select id="asw">${opt(['Emma', 'Daniel', 'Alice', 'Robo'], def)}</select></label><button class="b go" data-send="${esc(bid)}">Send to guest</button>
+  <label class="note">or ask <select id="askw">${opt(['Emma', 'Daniel', 'Alice'], def)}</select> to do it</label><button class="b" data-askc="${esc(bid)}">Ask employee</button>
   ${p ? `<button class="b" data-mode="AI" data-b="${esc(bid)}">Hand back to agents</button>` : `<button class="b" data-mode="person" data-b="${esc(bid)}">Take over chat</button>`}</div>
   <div class="note">Default sender is the employee who last handled this guest (${esc(def)}), so the guest never sees "the owner asked". Choose Robo to write under your own name. ${p ? 'A person holds this chat; agents only draft.' : ''}</div>`;
 }
@@ -290,21 +288,21 @@ function arta() {
     ...D.Bookings.filter(b => d10(b.check_out) === tm).map(b => `Departure: ${esc(label(b))}`),
     ...D.Jobs.filter(j => d10(j.slot) === tm).map(j => `${esc(j.type)} ${esc(j.job_id)} at ${esc(String(j.slot).slice(11))} (${esc(j.status)})`)];
   const ins = D.Lessons.filter(l => l.status === 'approved');
-  return `<h2>Arta · End-of-day review, ${esc(t)}</h2><p class="sample">Your daily review, around 22:00 to 23:00. Decide the cards below. Your note on each card becomes an instruction the agents follow tomorrow.</p>
+  return `<h2>Alice · End-of-day review, ${esc(t)}</h2><p class="sample">Your daily review, around 22:00 to 23:00. Decide the cards below. Your note on each card becomes an instruction the agents follow tomorrow.</p>
   <h3>Waiting for your decision (${waiting().length})</h3><div class="grid">${waiting().map(approvalCard).join('') || '<p class="note">Nothing waiting.</p>'}</div>
   <div class="grid" style="margin-top:14px"><div class="card"><h3>Done today</h3><ul>${li(done)}</ul><h3>Still open</h3><ul>${li(openIssues().map(i => esc(i.issue_id + ' ' + i.urgency + ' ' + i.summary)))}</ul></div>
-  <div class="card"><h3>Tomorrow, ${esc(tm)}</h3><ul>${li(tom)}</ul><div class="btns"><button class="b" id="eod">Ask Arta for a written summary (1 AI call)</button></div><div id="eodtxt" class="note" style="margin-top:6px"></div></div></div>
+  <div class="card"><h3>Tomorrow, ${esc(tm)}</h3><ul>${li(tom)}</ul><div class="btns"><button class="b" id="eod">Ask Alice for a written summary (1 AI call)</button></div><div id="eodtxt" class="note" style="margin-top:6px"></div></div></div>
   <h2 style="margin-top:18px">Standing instructions for the agents (${ins.length})</h2>
-  <div class="card"><div class="btns" style="margin:0 0 8px"><select id="insag"><option>All</option><option>Elira</option><option>Dritan</option><option>Arta</option><option>Besi</option><option>Nora</option></select><input id="instxt" placeholder="New instruction, e.g. Refunds under EUR 20 for late cleaning: propose them straight away" style="flex:1 1 260px"><button class="b go" id="insadd">Add</button></div>
+  <div class="card"><div class="btns" style="margin:0 0 8px"><select id="insag"><option>All</option><option>Emma</option><option>Daniel</option><option>Alice</option><option>Ben</option><option>Nora</option></select><input id="instxt" placeholder="New instruction, e.g. Refunds under EUR 20 for late cleaning: propose them straight away" style="flex:1 1 260px"><button class="b go" id="insadd">Add</button></div>
   ${ins.map(l => `<div><span class="tag">${esc(l.agent)}</span> ${esc(l.rule)} <span class="note">${esc(l.evidence)}</span></div>`).join('') || '<p class="note">None yet.</p>'}</div>`;
 }
 
 function simulate() {
   const cost = D.Costs.reduce((s, c) => s + Number(c.usd || 0), 0), calls = D.Costs.reduce((s, c) => s + Number(c.calls || 0), 0);
   return `<h2>Simulation</h2><p class="sample">Simulated date ${esc(today())}. Each run uses an in-house stay. Guests write in English or Albanian. Nothing goes to real people.</p>
-  <div class="grid"><div class="card"><h3>1. Smooth</h3>Guest asks a normal question. Elira answers.<div class="btns"><button class="b go" data-run="smooth">Run (1 AI call)</button></div></div>
-  <div class="card"><h3>2. Issue</h3>Hot water, Wi-Fi or a gas smell. Dritan logs it and sends safe steps. Nothing is booked before you approve.<div class="btns"><button class="b go" data-run="issue">Run (1 AI call)</button></div></div>
-  <div class="card"><h3>3. Refund</h3>Guest wants money back. Elira tells the guest it will be resolved before check-out and proposes an amount to you; it waits for your evening review.<div class="btns"><button class="b go" data-run="refund">Run (2 AI calls)</button></div></div></div>
+  <div class="grid"><div class="card"><h3>1. Smooth</h3>Guest asks a normal question. Emma answers.<div class="btns"><button class="b go" data-run="smooth">Run (1 AI call)</button></div></div>
+  <div class="card"><h3>2. Issue</h3>Hot water, Wi-Fi or a gas smell. Daniel logs it and sends safe steps. Nothing is booked before you approve.<div class="btns"><button class="b go" data-run="issue">Run (1 AI call)</button></div></div>
+  <div class="card"><h3>3. Refund</h3>Guest wants money back. Emma tells the guest it will be resolved before check-out and proposes an amount to you; it waits for your evening review.<div class="btns"><button class="b go" data-run="refund">Run (2 AI calls)</button></div></div></div>
   <div class="card" style="margin-top:14px"><h3>Simulated date and data</h3><div class="btns" style="margin:0"><button class="b" data-day="-1">Day −1</button><button class="b" data-day="1">Day +1</button><button class="b" id="seed">${D.Rates.length ? 'Demo data loaded' : 'Load full demo data (more stays, rate plans, reviews)'}</button></div>
   <div class="note" style="margin-top:6px">AI so far: ${calls} calls, about $${cost.toFixed(4)} (estimate). Daily cap ${esc(S('daily_call_cap') || 60)} calls, $${esc(S('daily_spend_cap_usd') || 1)}.</div></div>`;
 }
@@ -316,7 +314,7 @@ const V = {
       const pc = us.length ? Math.round(100 * n / us.length) : 0;
       return `<div class="occ"><span>${esc(p.name)}</span><span class="bar"><i style="width:${pc}%"></i></span><span>${pc}%</span></div>`;
     }).join('');
-    const seen = {}, recent = D.Chats.filter(m => ['Elira', 'Dritan', 'Arta', 'Besi', 'Nora'].includes(m.sender) && String(m.text || '').length >= 15).filter(m => { const k = m.sender + '|' + m.text; if (seen[k]) return false; seen[k] = 1; return true; }).slice(-5).reverse();
+    const seen = {}, recent = D.Chats.filter(m => ['Emma', 'Daniel', 'Alice', 'Ben', 'Nora'].includes(m.sender) && String(m.text || '').length >= 15).filter(m => { const k = m.sender + '|' + m.text; if (seen[k]) return false; seen[k] = 1; return true; }).slice(-5).reverse();
     return `<div class="kpis"><div class="kpi"><b>${D.Bookings.filter(b => d10(b.check_in) === t).length}</b>arrivals today</div><div class="kpi"><b>${inHouse().length}</b>stays in house</div><div class="kpi"><b>${D.Bookings.filter(b => d10(b.check_out) === t).length}</b>departures</div><div class="kpi"><b>${openIssues().length}</b>open issues</div><div class="kpi"><b>${waiting().length}</b>wait for you</div></div>
     <div class="grid"><div class="card"><h3>Occupancy tonight</h3>${occ}</div><div class="card"><h3>Latest agent replies</h3>${recent.map(m => `<div style="margin-bottom:6px"><span class="tag">${esc(m.sender)}</span>${esc(m.text)}</div>`).join('') || '<p class="note">None yet. Say a name with the mic on, or run a simulation.</p>'}</div></div>`;
   },
@@ -324,15 +322,15 @@ const V = {
   Reservations: reservations,
   Properties: propPage,
   Guests: guestsView,
-  Elira() { return view === 'Chats' ? '<h2>Elira · Guest Host</h2><p class="note">The guest chats are open in the main area. They are the same chat for every employee.</p>' : `<h2>Elira · Guest Host</h2>${chatList()}`; },
-  Dritan() {
+  Emma() { return view === 'Chats' ? '<h2>Emma · Guest Host</h2><p class="note">The guest chats are open in the main area. They are the same chat for every employee.</p>' : `<h2>Emma · Guest Host</h2>${chatList()}`; },
+  Daniel() {
     const col = (u, t) => `<div><h3>${t}</h3>${openIssues().filter(i => i.urgency === u).map(i => { const b = booking(i.booking_id); return `<div class="card" style="margin-bottom:8px"><span class="tag">${esc(i.status)}</span><b>${esc(i.category)}</b><br>${esc(i.summary)}<br><span class="note">${esc(b ? label(b) : '')}</span></div>`; }).join('') || '<p class="note">None.</p>'}</div>`;
     const jobs = D.Jobs.map(j => `<tr><td>${esc(j.job_id)}</td><td>${esc(j.type)}</td><td>${esc((D.Contractors.find(c => c.contractor_id === j.contractor_id) || {}).name || '')}</td><td>${esc(j.slot)}</td><td>${esc(j.est_cost_eur)}</td><td>${esc(j.status)}</td></tr>`).join('');
-    return `<h2>Dritan · Operations</h2><div class="grid">${col('emergency', 'Emergency')}${col('urgent', 'Urgent')}${col('routine', 'Routine')}</div>
+    return `<h2>Daniel · Operations</h2><div class="grid">${col('emergency', 'Emergency')}${col('urgent', 'Urgent')}${col('routine', 'Routine')}</div>
     <h2 style="margin-top:18px">Jobs and cleaning</h2><div class="card scroll"><table><tr><th>Job</th><th>Type</th><th>Who</th><th>Slot</th><th>EUR</th><th>Status</th></tr>${jobs}</table></div>`;
   },
-  Arta: arta,
-  Besi() { return `<h2>Besi · QA</h2><p class="sample">Sample rows. Real scores come from simulation runs.</p><div class="card scroll"><table><tr><th>Run</th><th>Scenario</th><th>Agent</th><th>Check</th><th>Result</th></tr>${D.Scores.map(s => `<tr><td>${esc(s.run_id)}</td><td>${esc(s.scenario_id)}</td><td>${esc(s.agent)}</td><td>${esc(s.check)}</td><td><b>${esc(s.result)}</b></td></tr>`).join('')}</table></div>`; },
+  Alice: arta,
+  Ben() { return `<h2>Ben · QA</h2><p class="sample">Sample rows. Real scores come from simulation runs.</p><div class="card scroll"><table><tr><th>Run</th><th>Scenario</th><th>Agent</th><th>Check</th><th>Result</th></tr>${D.Scores.map(s => `<tr><td>${esc(s.run_id)}</td><td>${esc(s.scenario_id)}</td><td>${esc(s.agent)}</td><td>${esc(s.check)}</td><td><b>${esc(s.result)}</b></td></tr>`).join('')}</table></div>`; },
   Nora() {
     return `<h2>Nora · Observer</h2><div class="card"><h3>Workflow report (from the Sheet)</h3><ul><li>${openIssues().length} issues open, ${waiting().length} decisions waiting, ${personChats().length} chats held by a person.</li><li>Ask Nora by voice or text: "Nora, how smooth was today?"</li></ul></div>
     <h2 style="margin-top:18px">Lessons and instructions</h2><div class="grid">${D.Lessons.map(l => `<div class="card"><span class="tag">${esc(l.agent)}</span><span class="tag">${esc(l.status)}</span><br><b>${esc(l.rule)}</b><br><span class="note">${esc(l.evidence)}</span>${l.status === 'proposed' ? `<div class="btns"><button class="b go" data-l="approved" data-id="${esc(l.lesson_id)}">Approve</button><button class="b" data-l="rejected" data-id="${esc(l.lesson_id)}">Reject</button></div>` : ''}</div>`).join('')}</div>`;
@@ -363,12 +361,12 @@ document.addEventListener('click', e => {
   else if (ds.a) { const amt = $('amt-' + ds.id), nt = $('note-' + ds.id); call('decideApproval', ds.id, ds.a, amt ? amt.value : '', nt ? nt.value : ''); }
   else if (ds.mode) call('setChatMode', ds.b, ds.mode);
   else if (ds.l) call('reviewLesson', ds.id, ds.l);
-  else if (ds.run) { toast('Running… the agents are thinking'); call('runScenario', ds.run, emp === 'Elira' ? sel : ''); }
+  else if (ds.run) { toast('Running… the agents are thinking'); call('runScenario', ds.run, emp === 'Emma' ? sel : ''); }
   else if (ds.day) call('setSimDate', addDay(today(), Number(ds.day)));
   else if (ds.send) { const r = $('reply'), a = $('asw'); call('sendAsPerson', ds.send, r ? r.value : '', a ? a.value : 'Owner'); }
   else if (ds.askc) { askInChat(ds.askc); }
   else if (t.id === 'seed') { toast('Adding demo data…'); call('seedMore'); }
-  else if (t.id === 'eod') { toast('Arta is writing…'); google.script.run.withSuccessHandler(r => { D = r.data; $('eodtxt') && ($('eodtxt').textContent = r.summary); speak(r.summary, 'Arta'); }).withFailureHandler(er => toast(er.message, true)).endOfDay(true); }
+  else if (t.id === 'eod') { toast('Alice is writing…'); google.script.run.withSuccessHandler(r => { D = r.data; $('eodtxt') && ($('eodtxt').textContent = r.summary); speak(r.summary, 'Alice'); }).withFailureHandler(er => toast(er.message, true)).endOfDay(true); }
   else if (t.id === 'insadd') call('addInstruction', $('insag').value, $('instxt').value);
 });
 document.addEventListener('change', e => { if (e.target.id === 'rf') { resFilter = e.target.value; render(); } });
@@ -377,10 +375,10 @@ function input() {}
 
 /* ---------- voice: name routing in code, model only after a name is heard ---------- */
 const NAMES = {
-  Elira: ['elira','ilira','elire','eliri','alira','elera','ellira','elyra','eilira','helira','elida','elina','alyra','elia','ilir a'],
-  Dritan: ['drita','dritta','dritan','dritani','dritane','dritam','dreetan','dryton','dritton','britan','brittan','tritan','dritana','dridan','dritn','dreton'],
-  Arta: ['arta','artha','arte','arda','artah','harta','aarta','arter','ertha','arita','arda','art'],
-  Besi: ['besi','bessi','bezi','besim','beci','bessie','bese','becie','bethi','pesi','bezzy','becy'],
+  Emma: ['emma','ema','emmah','emmer','amma','emmy','emy','emmaa','elira','ilira','elire','eliri','alira','elera','ellira','elyra','eilira','helira','elida','elina','alyra','elia','ilir a'],
+  Daniel: ['daniel','danielle','daniell','danyel','denial','daniela','danny','dan','danil','daniyel','dritan','drita','dritta','dritani','dritam','dreetan','dryton','dritton','britan','tritan','dridan','dreton'],
+  Alice: ['alice','alis','alise','allis','alyce','elise','alyss','alicia','alic','arta','artha','arte','arda','artah','harta','aarta','arter','arita'],
+  Ben: ['ben','benn','benji','benny','besi','bessi','bezi','besim','beci','bessie','bese'],
   Nora: ['nora','norah','nore','nura','noura','norra','nur','noor','nara']
 };
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9\s]/g, ' ');
@@ -394,13 +392,13 @@ function lev(a, b) {
 }
 /* which agent does this single word (or two words glued together) sound like? exact alias first, then one-letter fuzzy */
 function matchName(w) {
-  if (!w || w.length < 3) return '';
+  if (!w || w.length < 3 || /^(been|bent|bend|band|bank|bean|dane|dant)$/.test(w)) return '';
   for (const a in NAMES) if (NAMES[a].includes(w)) return a;
   for (const a in NAMES) {
     const c = a.toLowerCase();
     if (w.length >= 4 && w[0] === c[0] && lev(w, c) <= 1) return a;
     if (c.length >= 5 && w.length >= 5 && lev(w, c) <= 2 && w[0] === c[0]) return a;
-    if ((a === 'Dritan' || a === 'Elira') && w.length >= 4 && w.slice(0, 3) === c.slice(0, 3)) return a;
+    
   }
   return '';
 }
@@ -414,17 +412,17 @@ function route(text) {
   const d = artaPick(text);
   return { agent: d.agent, text, matched: '', kept: true, routed: true, why: d.why };
 }
-/* Arta (manager) routes a request that names no employee. Free keyword rules first; no AI call. */
+/* Alice (manager) routes a request that names no employee. Free keyword rules first; no AI call. */
 function artaPick(t) {
   const x = t.toLowerCase();
-  if (/refund|compensat|money back|discount|rimburs|zbritje|kompensim|paguaj|payment|pagesa|price|cmim/.test(x)) return { agent: 'Elira', why: 'a guest and money matter' };
-  if (/plumb|leak|boiler|water heater|electric|fuse|power|wifi|wi-fi|internet|heating|aircon|\bac\b|repair|broken|fix|contractor|clean|towel|key|lock|noise|dirty|ujesjell|rrym|riparim|prishur|pastrim|çel|celes|zhurm/.test(x)) return { agent: 'Dritan', why: 'a repair, cleaning or in-stay problem' };
-  if (/report|schedule|tomorrow|today|summary|status|arrivals|check-?in|check-?out|raport|nesër|sot|përmbledh/.test(x)) return { agent: 'Arta', why: 'a report or schedule' };
-  if (/\bqa\b|quality|score|evaluat|review the|vlerës|kontroll/.test(x)) return { agent: 'Besi', why: 'a quality check' };
+  if (/refund|compensat|money back|discount|rimburs|zbritje|kompensim|paguaj|payment|pagesa|price|cmim/.test(x)) return { agent: 'Emma', why: 'a guest and money matter' };
+  if (/plumb|leak|boiler|water heater|electric|fuse|power|wifi|wi-fi|internet|heating|aircon|\bac\b|repair|broken|fix|contractor|clean|towel|key|lock|noise|dirty|ujesjell|rrym|riparim|prishur|pastrim|çel|celes|zhurm/.test(x)) return { agent: 'Daniel', why: 'a repair, cleaning or in-stay problem' };
+  if (/report|schedule|tomorrow|today|summary|status|arrivals|check-?in|check-?out|raport|nesër|sot|përmbledh/.test(x)) return { agent: 'Alice', why: 'a report or schedule' };
+  if (/\bqa\b|quality|score|evaluat|review the|vlerës|kontroll/.test(x)) return { agent: 'Ben', why: 'a quality check' };
   if (/lesson|pattern|case library|learn|mësim|model/.test(x)) return { agent: 'Nora', why: 'lessons and patterns' };
-  if (/guest|booking|reserv|book |availab|arriv|mysafir|rezervim|asking|pyet|reply|answer|përgjig/.test(x)) return { agent: 'Elira', why: 'a guest question' };
+  if (/guest|booking|reserv|book |availab|arriv|mysafir|rezervim|asking|pyet|reply|answer|përgjig/.test(x)) return { agent: 'Emma', why: 'a guest question' };
   if (lastAgent && Date.now() - lastAt < 120000 && x.split(/\s+/).length <= 6) return { agent: lastAgent, why: 'a short follow-up to ' + lastAgent };
-  return { agent: 'Arta', why: 'unclear, so I handle it myself' };
+  return { agent: 'Alice', why: 'unclear, so I handle it myself' };
 }
 function curLang() { const v = $('lang').value; return v === 'auto' ? ['en-US', 'sq-AL'][langIdx] : v; }
 function startRec() {
@@ -448,22 +446,22 @@ function heard(t, alts) {
   for (const a of alts) { const x = route(a); if (x && !x.kept) { r = x; used = a; break; } }
   if (!r) r = route(t);
   $('heard').textContent = 'Heard raw (' + (rec ? rec.lang : $('lang').value) + '): "' + t + '"' + (alts.length > 1 ? '  | other guesses: ' + alts.slice(1).map(x => '"' + x + '"').join(', ') : '');
-  if (!r) { $('heard').textContent += '  → no agent name recognised and none selected. Tap an agent in the right-hand panel, or say Elira, Dritan, Arta, Besi or Nora (nothing was sent).'; return; }
-  $('heard').textContent += '  → ' + (r.kept ? 'no name heard, Arta passed it to ' + r.agent + ' (' + r.why + ')' : r.agent + ' (matched "' + r.matched + '"' + (used !== t ? ' in another guess' : '') + ')');
+  if (!r) { $('heard').textContent += '  → no agent name recognised and none selected. Tap an agent in the right-hand panel, or say Emma, Daniel, Alice, Ben or Nora (nothing was sent).'; return; }
+  $('heard').textContent += '  → ' + (r.kept ? 'no name heard, Alice passed it to ' + r.agent + ' (' + r.why + ')' : r.agent + ' (matched "' + r.matched + '"' + (used !== t ? ' in another guess' : '') + ')');
   ask(r.agent, r.text, r.routed ? r : null);
 }
 function ask(agent, text, via) {
   if (busy) return; busy = true; lastAgent = agent; lastAt = Date.now();
-  $('say').style.display = 'block'; $('say').textContent = (via && agent !== 'Arta' ? 'Arta passes this to ' + agent + '… ' : '') + agent + ' is thinking…';
+  $('say').style.display = 'block'; $('say').textContent = (via && agent !== 'Alice' ? 'Alice passes this to ' + agent + '… ' : '') + agent + ' is thinking…';
   google.script.run.withSuccessHandler(r => {
     busy = false; D = r.data; lastAt = Date.now(); if (EMPS.indexOf(r.agent) >= 0) emp = r.agent; render();
-    $('say').innerHTML = (via && r.agent !== 'Arta' ? '<span class="note">Arta: I passed this to ' + esc(r.agent) + ' (' + esc(via.why) + ').</span><br>' : '') + '<b>' + esc(r.agent) + ':</b> ' + esc(r.reply) + (r.cached ? ' <span class="note">(saved answer, no AI call)</span>' : '');
+    $('say').innerHTML = (via && r.agent !== 'Alice' ? '<span class="note">Alice: I passed this to ' + esc(r.agent) + ' (' + esc(via.why) + ').</span><br>' : '') + '<b>' + esc(r.agent) + ':</b> ' + esc(r.reply) + (r.cached ? ' <span class="note">(saved answer, no AI call)</span>' : '');
     speak(r.reply, r.agent);
-  }).withFailureHandler(e => { busy = false; $('say').textContent = ''; toast(e.message || String(e), true); resume(); }).askAgent(agent, text, emp === 'Elira' ? sel : '');
+  }).withFailureHandler(e => { busy = false; $('say').textContent = ''; toast(e.message || String(e), true); resume(); }).askAgent(agent, text, emp === 'Emma' ? sel : '');
 }
 function isSq(t) { return /[ëç]|\b(është|faleminderit|nuk|për|një|dhe|ju lutem|mirë|ose|shumë|nesër|dhomë)\b/i.test(t); }
-const GENDER = { Elira: 'f', Arta: 'f', Nora: 'f', Dritan: 'm', Besi: 'm' };
-const TUNE = { Elira: { p: 1.12, r: 1.0 }, Arta: { p: 1.0, r: 1.03 }, Nora: { p: 1.22, r: 0.97 }, Dritan: { p: 0.82, r: 0.98 }, Besi: { p: 0.68, r: 0.94 } };
+const GENDER = { Emma: 'f', Alice: 'f', Nora: 'f', Daniel: 'm', Ben: 'm' };
+const TUNE = { Emma: { p: 1.12, r: 1.0 }, Alice: { p: 1.0, r: 1.03 }, Nora: { p: 1.22, r: 0.97 }, Daniel: { p: 0.82, r: 0.98 }, Ben: { p: 0.68, r: 0.94 } };
 const FEM = /samantha|karen|moira|tessa|serena|fiona|allison|ava\b|susan|zira|aria|jenny|libby|sonia|female|victoria|kate|emma|amelie|joanna|salli|ioana|vicki|nicky/i;
 const MALE = /daniel|alex\b|fred|oliver|tom\b|guy|davis|ryan|thomas|\bmale\b|arthur|james|brian|rishi|aaron|eddy|reed|rocko|ralph/i;
 function voiceScore(v, g) {
@@ -493,8 +491,8 @@ function playEL(parts, agent, i, sq) {
 }
 function speak(text, agent) {
   if (!text || !$('vo').checked) { resume(); return; }
-  if (!EL_ON) { speakBrowser(text, agent || lastAgent || 'Arta'); return; }
-  agent = agent || lastAgent || 'Arta';
+  if (!EL_ON) { speakBrowser(text, agent || lastAgent || 'Alice'); return; }
+  agent = agent || lastAgent || 'Alice';
   const sq = isSq(text), close = sq ? CLOSE_SQ : CLOSE_EN;
   let body = text, tail = '';
   if (text.endsWith(close.trim())) { body = text.slice(0, text.length - close.trim().length).trim(); tail = close.trim(); }
@@ -517,7 +515,7 @@ function speak(text, agent) {
 function speakBrowser(text, agent) {
   if (!text || !window.speechSynthesis) { speaking = false; resume(); return; }
   speechSynthesis.cancel();
-  agent = agent || lastAgent || 'Arta';
+  agent = agent || lastAgent || 'Alice';
   const u = new SpeechSynthesisUtterance(text), sq = isSq(text), t = TUNE[agent] || { p: 1, r: 1 };
   u.lang = sq ? 'sq-AL' : 'en-US'; u.pitch = t.p; u.rate = t.r;
   const v = pickVoice(agent, sq) || (sq ? pickVoice(agent, false) : null);
@@ -537,7 +535,7 @@ google.script.run.withSuccessHandler(r => { D = r; render(); })
 
 /* ---------- employee behaviour in code (no AI calls): stop talking, to-do list, guest-reply alerts ---------- */
 function askInChat(bid) {
-  const r = $('reply'), tx = r ? r.value.trim() : '', ag = $('askw') ? $('askw').value : 'Elira';
+  const r = $('reply'), tx = r ? r.value.trim() : '', ag = $('askw') ? $('askw').value : 'Emma';
   if (!tx || busy) return; busy = true; toast(ag + ' is on it…');
   google.script.run.withSuccessHandler(x => { busy = false; D = x.data; lastAgent = x.agent; lastAt = Date.now(); render(); if ($('vo').checked) speak(x.reply, x.agent); })
     .withFailureHandler(e => { busy = false; toast(e.message || String(e), true); }).askAgent(ag, tx, bid);
@@ -560,13 +558,13 @@ function todoCard(agent) {
   const lastBy = {};
   D.Chats.forEach(m => { if (m.booking_id) lastBy[m.booking_id] = m; });
   Object.keys(lastBy).forEach(k => { const m = lastBy[k]; if (m.recipient !== 'Owner' && STAFF.indexOf(m.recipient) < 0 && m.sender === agent) items.push('Waiting for ' + gname(k) + ' to reply to my message.'); });
-  const appr = D.Approvals.filter(a => a.status === 'waiting' && (agent === 'Arta' || a.proposed_by === agent));
+  const appr = D.Approvals.filter(a => a.status === 'waiting' && (agent === 'Alice' || a.proposed_by === agent));
   appr.forEach(a => items.push('Waiting for your decision: ' + a.approval_id + ' ' + a.type + ' EUR ' + a.amount_eur + '.'));
-  if (agent === 'Dritan' || agent === 'Arta') {
+  if (agent === 'Daniel' || agent === 'Alice') {
     D.Issues.filter(i => i.status !== 'closed').forEach(i => items.push('Open issue ' + i.issue_id + ' (' + i.urgency + '): ' + i.summary));
     D.Jobs.filter(j => j.status !== 'done').forEach(j => items.push('Job ' + j.job_id + ' ' + j.type + ' ' + j.slot + ' (' + j.status + ')'));
   }
-  if (agent === 'Arta') { const aw = Object.keys(lastBy).filter(k => lastBy[k].recipient !== 'Owner' && STAFF.indexOf(lastBy[k].recipient) < 0 && STAFF.indexOf(lastBy[k].sender) >= 0).length; if (aw) items.push(aw + ' guest follow-up(s) waiting for a reply.'); }
+  if (agent === 'Alice') { const aw = Object.keys(lastBy).filter(k => lastBy[k].recipient !== 'Owner' && STAFF.indexOf(lastBy[k].recipient) < 0 && STAFF.indexOf(lastBy[k].sender) >= 0).length; if (aw) items.push(aw + ' guest follow-up(s) waiting for a reply.'); }
   return '<div class="card" style="margin:0 0 10px"><h3 style="margin:0 0 4px">' + esc(agent) + ' · my to-do</h3>' + (items.length ? '<ul style="margin:0;padding-left:18px">' + items.slice(0, 8).map(t => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '<p class="note" style="margin:0">Nothing open.</p>') + '</div>';
 }
 let seenChats = null;
