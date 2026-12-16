@@ -131,7 +131,7 @@ if (!(window.google && google.script && google.script.run)) {
 <script>
 {
 let D = null, view = 'Owner', emp = 'Alice', sel = '', propSel = '', guestSel = '', resFilter = '', resSearch = '';
-const VIEWS = ['Decisions', 'Reports', 'Playbooks', 'Owner', 'Chats', 'Calendar', 'Reservations', 'Properties', 'Guests', 'Simulate'];
+const VIEWS = ['Decisions', 'Reports', 'Playbooks', 'Logic', 'Owner', 'Chats', 'Calendar', 'Reservations', 'Properties', 'Guests', 'Simulate'];
 const EMPS = ['Emma', 'Daniel', 'Alice', 'Ben', 'Nora'];
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -381,6 +381,30 @@ function reports() {
   ${R.slice(0, 40).map(r => `<div class="card"><span class="tag">${esc(r.case_type)}</span><span class="tag">${esc(r.handled_by)}</span><span class="tag">${esc(r.seconds)} s</span>${r.sim ? '<span class="tag">' + esc(r.sim) + '</span>' : ''} <b>${esc(r.booking_id)}</b> · ${esc(r.time)}<br><span class="note">${esc(r.outcome)}</span><br><span class="note">${/^Problem/.test(r.quality) ? '<b>' + esc(r.quality) + '</b>' : esc(r.quality)}</span><br><span class="note">Suggestion: ${esc(r.suggestion)}</span></div>`).join('') || '<p class="note">No case reports yet. Run a simulation.</p>'}
   <h3 style="margin:16px 0 6px">Notes from the simulated owner <span class="tag">${sims.length}</span></h3><p class="note">Kept apart from your approved lessons. Agents do not use them.</p>${sims.slice(-10).reverse().map(l => `<div class="note">${esc(l.agent)}: ${esc(l.rule)} <i>(${esc(l.evidence)})</i></div>`).join('')}`;
 }
+function logic() {
+  const T = rows => '<div class="card scroll"><table>' + rows.map((r, i) => '<tr>' + r.map(c => (i ? '<td>' : '<th>') + c + (i ? '</td>' : '</th>')).join('') + '</tr>').join('') + '</table></div>';
+  return `<h2>How it all works</h2><p class="sample">One shared Sheet is the single source of truth. Every employee and every page reads the same rows, so nothing is stored twice. The TEAM BOARD (open cases, what each employee did, waiting decisions, stuck cases) is built from the Sheet on every request and given to every employee, so Alice answers "what is going on" at once, from code, with no AI call.</p>
+  <h3>Life of a case</h3>${T([['Step', 'Who', 'What happens', 'Sheet state'],
+    ['1 Request', 'Guest', 'Writes in the stay chat (English or Albanian)', 'Chats'],
+    ['2 Triage', 'Emma / Daniel', 'Emma answers questions. Daniel opens an issue for anything broken and sends safe self-fix steps. Playbook picked by keywords', 'Issue: open'],
+    ['3 Conflict check', 'Code', 'One owner per case. Duplicates are merged by Alice. Competing offers or acting after your decision go to you as a conflict', 'Approvals: conflict'],
+    ['4 Money or repair', 'Emma / Daniel', 'Proposes a refund, discount, deposit, repair or move. Never promises. Guest gets a holding message', 'Issue: waiting for owner. Approval: waiting'],
+    ['5 Decision', 'Robo (or the simulated owner in tests)', 'Approve, change amount or reject, with a note that becomes a lesson', 'Approval: decided'],
+    ['6 Answer to guest', 'Proposing employee', 'Writes to the guest in their language, never mentions the owner', 'Chats'],
+    ['7 Follow through', 'Daniel', 'Approved repair or move: issue becomes scheduled. Rejected or money only: issue is closed', 'Issue: scheduled or closed'],
+    ['8 Close', 'Employee', 'Confirms with the guest, closes the issue, logs it. Silent guest gets one follow-up after 3 h', 'Issue: closed'],
+    ['9 Report', 'Nora', 'One line per case: handler, time, outcome, problems, suggestion. Alice reports stuck cases', 'CaseReports']])}
+  <h3>Employees</h3>${T([['Who', 'Purpose', 'Reads', 'Writes', 'Hands to', 'Alone', 'Needs Robo'],
+    ['Emma', 'Guest host', 'Stay, chat, playbook, board', 'Chat replies, money proposals', 'Daniel (repairs), Alice (overview)', 'Questions, rules, follow-ups, closing', 'Refunds, discounts, new situations'],
+    ['Daniel', 'Operations', 'Issues, jobs, contractors, board', 'Issues, jobs, safety steps', 'Emma (money), Robo (safety)', 'Triage, self-fix steps, scheduling, cleaning', 'Every repair cost, safety, damage deposit'],
+    ['Alice', 'Chief of staff', 'The whole board', 'Routing, reports, conflict merge', 'Any employee', 'Overview answers (no AI), routing, duplicates', 'Anything she cannot route'],
+    ['Ben', 'QA', 'Cases and chats', 'Scores', 'Nora', 'Checks', '-'],
+    ['Nora', 'Observer and assistant', 'Everything', 'Case reports, proposed lessons', 'Robo', 'Reports and suggestions', 'Approving lessons'],
+    ['Rob (simulated owner)', 'Plays you in tests only', 'Approvals marked [sim]', 'Decisions marked simulated', '-', 'Only simulation cases', 'Never touches real ones; you always win']])}
+  <h3>Pages</h3>${T([['Page', 'Shows', 'Source'],
+    ['Decisions', 'Everything waiting for you, safety, lessons', 'Approvals, Issues, Lessons'], ['Reports', 'Nora case lines, daily report, stuck cases', 'CaseReports'], ['Playbooks', 'How each situation is handled', 'Flows, Lessons'], ['Chats', 'One chat per stay', 'Chats'], ['Calendar / Reservations / Properties / Guests', 'The PMS data', 'Bookings, Units, Properties, Guests'], ['Simulate', 'Test cases, learning run, AI use today', 'SIM, Costs']])}
+  <h3>Limits and what is not built yet</h3><p class="note">AI use is capped by dollars per day (about $0.80, which keeps a month under $25) and by calls (500); both counters are in UTC days and shown on Simulate. Not built: real messages to contractors, the 30-minute approval-wait reminder, timed 07:30 and 20:00 reports (they run when you ask or when this page is open), real WhatsApp.</p>`;
+}
 function playbooks() {
   const F = D.Flows || [];
   return `<h2>Playbooks (${F.length})</h2><div class="card hot"><b>Rules that apply to every playbook</b><br><span class="note">One owner per case. Check earlier decisions before acting. Never promise money. Never mention the owner to a guest. Confirm with the guest, close the case, log the outcome for Nora. Money, safety and new situations go to Robo.</span></div>
@@ -427,6 +451,7 @@ const V = {
   },
   Reports: reports,
   Playbooks: playbooks,
+  Logic: logic,
   Simulate: simulate,
   Chats() { return `<h2>Guest chats</h2><p class="note">One chat per guest for everything: guest messages, employees, events and Robo.</p>${chatList()}`; }
 };

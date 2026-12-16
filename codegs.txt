@@ -17,7 +17,7 @@ function setupApiToken() {
   if (!p.getProperty('API_TOKEN')) p.setProperty('API_TOKEN', Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, ''));
   return 'API token is set (' + p.getProperty('API_TOKEN').length + ' characters)';
 }
-var API_FNS_ = { getAll: 1, askAgent: 1, speakEL: 1, decideApproval: 1, addInstruction: 1, setChatMode: 1, setPaused: 1, setSimDate: 1, reviewLesson: 1, sendAsPerson: 1, runScenario: 1, endOfDay: 1, runBatch: 1, runConflict: 1, followUpSilent: 1, migrateNames: 1, seedMore: 1 };
+var API_FNS_ = { getAll: 1, askAgent: 1, speakEL: 1, decideApproval: 1, addInstruction: 1, setChatMode: 1, setPaused: 1, setSimDate: 1, reviewLesson: 1, sendAsPerson: 1, runScenario: 1, endOfDay: 1, runBatch: 1, runConflict: 1, followUpSilent: 1, repairState: 1, migrateNames: 1, seedMore: 1 };
 function doPost(e) {
   let out;
   try {
@@ -151,6 +151,39 @@ function locked_(fn) {
 
 /* ---------- owner actions that need no AI ---------- */
 
+/** Case state machine: open -> waiting for owner -> scheduled -> closed (self-fix and in progress are also open). */
+function issueFor_(bookingId) { return getAll().Issues.filter(function (i) { return i.booking_id === bookingId && i.status !== 'closed'; }).pop(); }
+function setIssue_(iid, status) { const pt = { status: status }; if (status === 'closed') pt.closed = now_(); patch_('Issues', 'issue_id', iid, pt); }
+function afterDecision_(row, decision) {
+  const iss = issueFor_(row.booking_id); let msg = '';
+  const stillWaiting = getAll().Approvals.some(function (a) { return a.booking_id === row.booking_id && a.status === 'waiting' && a.approval_id !== row.approval_id; });
+  const job = getAll().Jobs.filter(function (j) { return j.approval_id === row.approval_id; })[0];
+  if ((row.type === 'repair' || row.type === 'relocation') && decision !== 'rejected') {
+    if (iss) setIssue_(iss.issue_id, 'scheduled');
+    if (job) patch_('Jobs', 'job_id', job.job_id, { status: 'scheduled' });
+    msg = 'Case ' + (iss ? iss.issue_id : '') + ' moves to scheduled. Daniel arranges the ' + (row.type === 'repair' ? 'contractor' : 'move') + ' and closes the case when it is done.';
+  } else if (iss && !stillWaiting) {
+    setIssue_(iss.issue_id, 'closed');
+    if (job) patch_('Jobs', 'job_id', job.job_id, { status: 'cancelled' });
+    msg = 'Case ' + iss.issue_id + ' closed after the decision (' + decision + ').';
+  } else if (iss) msg = 'Case ' + iss.issue_id + ' stays open: another decision is still waiting.';
+  if (msg) log_(row.booking_id, 'System', row.proposed_by, msg, 'system');
+  return msg;
+}
+/** One-time cleanup of cases whose decision was made before the state machine existed. */
+function repairState() {
+  const D = getAll(), out = [];
+  D.Issues.filter(function (i) { return i.status !== 'closed'; }).forEach(function (i) {
+    const ap = D.Approvals.filter(function (a) { return a.booking_id === i.booking_id; });
+    if (!ap.length) return;
+    if (ap.some(function (a) { return a.status === 'waiting'; })) { setIssue_(i.issue_id, 'waiting for owner'); out.push(i.issue_id + ' waiting for owner'); return; }
+    const last = ap[ap.length - 1];
+    if ((last.type === 'repair' || last.type === 'relocation') && last.status !== 'rejected') { setIssue_(i.issue_id, 'scheduled'); out.push(i.issue_id + ' scheduled'); }
+    else { setIssue_(i.issue_id, 'closed'); out.push(i.issue_id + ' closed'); }
+  });
+  return { fixed: out, data: getAll() };
+}
+
 function decideApproval(id, decision, amount, note, sim) {
   if (['approved', 'changed', 'rejected'].indexOf(decision) < 0) throw new Error('Unknown decision.');
   note = String(note || '').trim().slice(0, 400);
@@ -172,6 +205,7 @@ function decideApproval(id, decision, amount, note, sim) {
   });
   // Whatever was decided, the other side always gets an answer from the responsible employee.
   const steps = ['Decision saved: ' + decision + '.'];
+  try { const sm = locked_(function () { return afterDecision_(row, decision); }); if (sm) steps.push(sm); } catch (e) { steps.push('Case state not updated: ' + e.message); }
   if (row.type === 'conflict') { steps.push(resolveConflict_(row, decision)); return { steps: steps, data: getAll() }; }
   try { steps.push(replyToGuest_(row, decision, final, note)); }
   catch (e) { steps.push('The reply to the guest could not be written (' + e.message + '). Open the guest chat and send one.'); }
@@ -630,7 +664,7 @@ function closeCase_(x) {
     const T = { en: 'We are glad this is sorted. We consider this case closed for now. Please write to us any time if anything else comes up.', sq: 'Gëzohemi që u zgjidh. E konsiderojmë këtë rast të mbyllur për momentin. Na shkruani kurdo nëse dalin gjëra të tjera.' };
     locked_(function () {
       log_(b.booking_id, owner, g.name, T[lang], 'AI', { lang: lang, tokens: 0, cost: 0 });
-      if (x.iid) patch_('Issues', 'issue_id', x.iid, { status: 'closed' });
+      if (x.iid) setIssue_(x.iid, 'closed');
       log_(b.booking_id, 'System', '', 'Case closed by ' + owner + (x.iid ? ' (issue ' + x.iid + ')' : '') + '. Outcome logged for Nora.', 'system');
     });
   } else {
@@ -657,7 +691,7 @@ function problems_(x, t) { x.problems.push(t); }
 /** Open issues with no movement and silent guests: follow up once, in code, no AI. */
 function followUpSilent() {
   const D = getAll(), done = [];
-  D.Issues.filter(function (i) { return i.status === 'open'; }).forEach(function (i) {
+  D.Issues.filter(function (i) { return i.status !== 'closed' && i.status !== 'waiting for owner' && i.status !== 'scheduled'; }).forEach(function (i) {
     const msgs = D.Chats.filter(function (m) { return m.booking_id === i.booking_id && m.mode !== 'system'; });
     const last = msgs[msgs.length - 1]; if (!last || AGENTS.indexOf(last.sender) < 0) return;
     const age = (Date.now() - new Date(String(last.time || last.timestamp || '').replace(' ', 'T')).getTime()) / 36e5;
@@ -672,7 +706,7 @@ function followUpSilent() {
 }
 function stuck_(D) {
   const out = [];
-  D.Issues.filter(function (i) { return i.status === 'open'; }).forEach(function (i) {
+  D.Issues.filter(function (i) { return i.status !== 'closed' && i.status !== 'scheduled'; }).forEach(function (i) {
     const hasAp = D.Approvals.some(function (a) { return a.booking_id === i.booking_id && a.status === 'waiting'; });
     const age = (Date.now() - new Date(String(i.opened).replace(' ', 'T')).getTime()) / 36e5;
     if (hasAp) out.push(i.issue_id + ' (' + i.category + '): waiting for Robo'); else if (age > 2) out.push(i.issue_id + ' (' + i.category + '): open ' + Math.round(age) + ' h, no next step');
@@ -870,6 +904,7 @@ function proposeApproval_(agent, b, type, amount, reason) {
   if (!cf) {
     const asn = ss_().getSheetByName('Approvals');
     const id = locked_(function () { const i = nextId_(asn, 'A-', 3); append_('Approvals', { approval_id: i, type: type, amount_eur: amount, reason: (SIMMODE_ ? '[sim] ' : '') + reason, proposed_by: agent, booking_id: b.booking_id, status: 'waiting' }); return i; });
+    try { const is0 = issueFor_(b.booking_id); if (is0) locked_(function () { setIssue_(is0.issue_id, 'waiting for owner'); }); } catch (e) {}
     return { id: id };
   }
   locked_(function () {
