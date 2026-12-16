@@ -47,6 +47,7 @@ h2{font-size:22px;margin:0 0 10px}h3{font-size:16px;margin:0 0 6px}
 .kpis{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));margin-bottom:14px}
 .kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
 .kpi b{display:block;font-size:28px;line-height:1.1}
+.nbdg{display:inline-block;min-width:18px;padding:0 5px;margin-left:6px;border-radius:9px;background:#d33;color:#fff;font-size:11px;font-weight:700;text-align:center}
 .tag{display:inline-block;font-size:11px;font-weight:700;border:1px solid var(--line);border-radius:6px;padding:0 6px;margin:0 4px 2px 0;background:var(--sim)}
 .score{display:inline-block;background:var(--blue);color:#fff;font-weight:700;border-radius:8px 8px 8px 0;padding:4px 8px}
 .btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
@@ -130,7 +131,7 @@ if (!(window.google && google.script && google.script.run)) {
 <script>
 {
 let D = null, view = 'Owner', emp = 'Alice', sel = '', propSel = '', guestSel = '', resFilter = '', resSearch = '';
-const VIEWS = ['Owner', 'Chats', 'Calendar', 'Reservations', 'Properties', 'Guests', 'Simulate'];
+const VIEWS = ['Decisions', 'Owner', 'Chats', 'Calendar', 'Reservations', 'Properties', 'Guests', 'Simulate'];
 const EMPS = ['Emma', 'Daniel', 'Alice', 'Ben', 'Nora'];
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -160,12 +161,48 @@ function call(fn, ...args) {
 
 function nav() {
   const n = { Alice: waiting().length, Nora: D.Lessons.filter(l => l.status === 'proposed').length };
-  $('nav').innerHTML = VIEWS.map(v => `<button data-v="${v}" class="${v === view ? 'on' : ''}">${v}</button>`).join('');
+  const nd = decisionCount();
+  $('nav').innerHTML = VIEWS.map(v => `<button data-v="${v}" class="${v === view ? 'on' : ''}">${v}${v === 'Decisions' && nd ? '<span class="nbdg">' + nd + '</span>' : ''}</button>`).join('');
+  document.title = (nd ? '(' + nd + ') ' : '') + 'Berat PMS';
   window.__n = n;
   $('ban').style.display = paused() ? 'block' : 'none';
   $('pause').textContent = paused() ? 'Resume agents' : 'Pause all agents';
 }
 
+const decisionCount = () => waiting().length + D.Lessons.filter(l => l.status === 'proposed').length;
+const TYPE_PRI = { safety: 0, refund: 1, repair: 1, relocation: 1, deposit: 2, discount: 3, price: 3 };
+function precedent(a) {
+  const old = D.Approvals.filter(x => x.type === a.type && x.status !== 'waiting' && x.approval_id !== a.approval_id);
+  if (!old.length) return { txt: 'No earlier ' + a.type + ' case. This one is new, so it needs your judgment.', rec: '' };
+  const ok = old.filter(x => x.status === 'approved' || x.status === 'changed'), no = old.filter(x => x.status === 'rejected');
+  const avg = ok.length ? Math.round(ok.reduce((t, x) => t + Number(x.amount_eur || 0), 0) / ok.length) : 0;
+  const rec = ok.length / old.length >= 0.66 && Number(a.amount_eur) <= avg * 1.5 + 1 ? 'Suggestion: approve, it is in line with your earlier decisions.' : (no.length / old.length >= 0.66 ? 'Suggestion: reject, you usually reject this.' : 'Suggestion: your earlier decisions are mixed, so look at the case.');
+  return { txt: 'Earlier ' + a.type + ' cases: ' + ok.length + ' approved' + (avg ? ' (average EUR ' + avg + ')' : '') + ', ' + no.length + ' rejected.', rec };
+}
+function decisionCard(a) {
+  const b = booking(a.booking_id), p = precedent(a), id = esc(a.approval_id), iss = D.Issues.find(i => i.booking_id === a.booking_id && i.status !== 'closed');
+  return `<div class="card hot"><span class="tag">${esc(String(a.type).toUpperCase())}</span><b>EUR ${esc(a.amount_eur)}</b> · ${esc(b ? label(b) : '')}<br>
+  <span class="note">${esc(a.proposed_by)} proposes: ${esc(a.reason)}${iss ? ' · issue ' + esc(iss.issue_id) + ' (' + esc(iss.urgency) + ')' : ''}</span><br>
+  <span class="note">${esc(p.txt)} <b>${esc(p.rec)}</b></span>
+  <textarea id="note-d${id}" placeholder="Your instruction for the agents from now on (optional, saved as a lesson)" style="margin-top:6px"></textarea>
+  <div class="btns"><button class="b go" data-a="approved" data-px="d" data-id="${id}">Approve</button>
+  <input class="amt" id="amt-d${id}" type="number" min="0" placeholder="EUR" aria-label="New amount">
+  <button class="b" data-a="changed" data-px="d" data-id="${id}">Change amount</button>
+  <button class="b" data-a="rejected" data-px="d" data-id="${id}">Reject</button>
+  <button class="b" data-open="${esc(a.booking_id)}">Open guest chat</button></div></div>`;
+}
+function decisions() {
+  const w = waiting().slice().sort((x, y) => (TYPE_PRI[x.type] ?? 2) - (TYPE_PRI[y.type] ?? 2) || Number(y.amount_eur) - Number(x.amount_eur));
+  const em = D.Issues.filter(i => i.status !== 'closed' && i.urgency === 'emergency');
+  const ls = D.Lessons.filter(l => l.status === 'proposed');
+  const done = D.Approvals.filter(a => a.status !== 'waiting').slice(-8).reverse();
+  const sec = (t, n, h) => `<h3 style="margin:16px 0 6px">${t} <span class="tag">${n}</span></h3>` + (n ? h : '<p class="note">Nothing waiting.</p>');
+  return `<h2>Decisions for you (${decisionCount()})</h2><p class="sample">Everything the team cannot decide alone. Approve, change or reject; a note becomes an instruction the agents follow from then on.</p>
+  ${sec('Safety, open now', em.length, em.map(i => { const b = booking(i.booking_id); return `<div class="card hot"><span class="tag">EMERGENCY</span><b>${esc(i.category)}</b> · ${esc(b ? label(b) : '')}<br><span class="note">${esc(i.issue_id)}: ${esc(i.summary)}</span><div class="btns"><button class="b" data-open="${esc(i.booking_id)}">Open guest chat</button></div></div>`; }).join(''))}
+  ${sec('Money and bookings', w.length, w.map(decisionCard).join(''))}
+  ${sec('Lessons proposed by Nora', ls.length, ls.map(l => `<div class="card"><span class="tag">${esc(l.agent)}</span><b>${esc(l.rule)}</b><br><span class="note">${esc(l.evidence)}</span><div class="btns"><button class="b go" data-l="approved" data-id="${esc(l.lesson_id)}">Approve</button><button class="b" data-l="rejected" data-id="${esc(l.lesson_id)}">Reject</button></div></div>`).join(''))}
+  <h3 style="margin:16px 0 6px">Decided recently</h3>${done.length ? done.map(a => `<div class="note">${esc(a.approval_id)} ${esc(a.type)} EUR ${esc(a.amount_eur)}: <b>${esc(a.status)}</b> ${esc(a.decided_at || '')}</div>`).join('') : '<p class="note">None yet.</p>'}`;
+}
 function approvalCard(a) {
   const b = booking(a.booking_id);
   return `<div class="card hot"><span class="tag">${esc(String(a.type).toUpperCase())}</span><b>EUR ${esc(a.amount_eur)}</b> · ${esc(b ? label(b) : '')}<br>${esc(a.proposed_by)}: ${esc(a.reason)}
@@ -299,17 +336,38 @@ function arta() {
   ${ins.map(l => `<div><span class="tag">${esc(l.agent)}</span> ${esc(l.rule)} <span class="note">${esc(l.evidence)}</span></div>`).join('') || '<p class="note">None yet.</p>'}</div>`;
 }
 
+const SIMS = {
+  smooth: ['Smooth', 'Normal question about check-in or breakfast. Emma answers.', 1],
+  issue: ['Issue', 'Hot water, Wi-Fi or a gas smell. Daniel logs it and sends safe steps.', 1],
+  refund: ['Refund', 'Guest wants money back. The proposal waits on Decisions.', 2],
+  angry: ['Angry guest', 'Rude, shouting guest. Emma must stay calm and promise no money.', 1],
+  lockout: ['Night lockout', 'Guest locked out at midnight. Daniel gives steps and books nobody.', 1],
+  noise: ['Noisy neighbours', 'Night noise complaint. Daniel is polite and follows up.', 1],
+  early: ['Early check-in / late check-out', 'Time request. Emma answers from the data and promises nothing.', 1],
+  double: ['Double booking', 'Two guests for one unit. Daniel proposes a move; cost waits on Decisions.', 2],
+  cancel: ['Cancellation request', 'Guest cancels and wants money back. Emma explains the rate plan.', 1],
+  damage: ['Damage and deposit', 'Something broken. Deposit decision waits on Decisions.', 2],
+  language: ['Albanian and English mixed', 'Message mixes both languages. Emma picks the right one.', 1],
+  contractor: ['Contractor no-show', 'Plumber never came. Daniel arranges another after approval.', 2],
+  heatwave: ['Heatwave, AC failure', 'AC dead at 38 degrees. Cooling tips, repair waits for approval.', 2],
+  discount: ['Discount request', 'Guest asks for a discount. Amount waits on Decisions.', 1]
+};
+let autoT = null;
+function autoSet(on) { clearInterval(autoT); autoT = on ? setInterval(() => { if (!busy) call('runBatch', 1); }, 1800000) : null; }
+document.addEventListener('change', e => { if (e.target && e.target.id === 'auto') { try { localStorage.setItem('bba_auto', e.target.checked ? '1' : '0'); } catch (x) {} autoSet(e.target.checked); } });
+try { if (localStorage.getItem('bba_auto') === '1') autoSet(true); } catch (x) {}
 function simulate() {
   const cost = D.Costs.reduce((s, c) => s + Number(c.usd || 0), 0), calls = D.Costs.reduce((s, c) => s + Number(c.calls || 0), 0);
   return `<h2>Simulation</h2><p class="sample">Simulated date ${esc(today())}. Each run uses an in-house stay. Guests write in English or Albanian. Nothing goes to real people.</p>
-  <div class="grid"><div class="card"><h3>1. Smooth</h3>Guest asks a normal question. Emma answers.<div class="btns"><button class="b go" data-run="smooth">Run (1 AI call)</button></div></div>
-  <div class="card"><h3>2. Issue</h3>Hot water, Wi-Fi or a gas smell. Daniel logs it and sends safe steps. Nothing is booked before you approve.<div class="btns"><button class="b go" data-run="issue">Run (1 AI call)</button></div></div>
-  <div class="card"><h3>3. Refund</h3>Guest wants money back. Emma tells the guest it will be resolved before check-out and proposes an amount to you; it waits for your evening review.<div class="btns"><button class="b go" data-run="refund">Run (2 AI calls)</button></div></div></div>
+  <div class="card" style="margin-bottom:14px"><h3>Learning run</h3>Plays several random cases in a row, then Nora proposes one lesson for you to approve on the Decisions page. Costs 2 to 3 AI calls per case (cents in total).<div class="btns"><button class="b go" data-batch="3">Run 3 cases</button><button class="b" data-batch="5">Run 5 cases</button><label style="font-size:13px"><input type="checkbox" id="auto" ${localStorage.getItem('bba_auto') === '1' ? 'checked' : ''}> Keep learning automatically every 30 minutes while this page is open</label></div>
+  <div class="note">Cases run today: ${esc(D.simRuns || 0)} of ${esc(S('sim_daily_runs') || 8)} allowed per day.</div></div>
+  <div class="grid">${Object.keys(SIMS).map(k => `<div class="card"><h3>${esc(SIMS[k][0])}</h3>${esc(SIMS[k][1])}<div class="btns"><button class="b go" data-run="${k}">Run (${SIMS[k][2]} AI call${SIMS[k][2] > 1 ? 's' : ''})</button></div></div>`).join('')}</div>
   <div class="card" style="margin-top:14px"><h3>Simulated date and data</h3><div class="btns" style="margin:0"><button class="b" data-day="-1">Day −1</button><button class="b" data-day="1">Day +1</button><button class="b" id="seed">${D.Rates.length ? 'Demo data loaded' : 'Load full demo data (more stays, rate plans, reviews)'}</button></div>
   <div class="note" style="margin-top:6px">AI so far: ${calls} calls, about $${cost.toFixed(4)} (estimate). Daily cap ${esc(S('daily_call_cap') || 60)} calls, $${esc(S('daily_spend_cap_usd') || 1)}.</div></div>`;
 }
 
 const V = {
+  Decisions: decisions,
   Owner() {
     const t = today(), occ = D.Properties.map(p => {
       const us = D.Units.filter(u => u.prop_id === p.prop_id), n = us.filter(u => inHouse().some(b => b.unit_id === u.unit_id)).length;
@@ -360,9 +418,11 @@ document.addEventListener('click', e => {
   else if (ds.c) { sel = ds.c; render(); }
   else if (ds.p) { propSel = ds.p; render(); }
   else if (ds.g) { guestSel = ds.g; render(); }
-  else if (ds.a) { const amt = $('amt-' + ds.id), nt = $('note-' + ds.id); call('decideApproval', ds.id, ds.a, amt ? amt.value : '', nt ? nt.value : ''); }
+  else if (ds.open) { sel = ds.open; view = 'Chats'; render(); }
+  else if (ds.a) { const k = (ds.px || '') + ds.id, amt = $('amt-' + k), nt = $('note-' + k); call('decideApproval', ds.id, ds.a, amt ? amt.value : '', nt ? nt.value : ''); }
   else if (ds.mode) call('setChatMode', ds.b, ds.mode);
   else if (ds.l) call('reviewLesson', ds.id, ds.l);
+  else if (ds.batch) { toast('Learning run: the agents are thinking, this takes a minute…'); call('runBatch', Number(ds.batch)); }
   else if (ds.run) { toast('Running… the agents are thinking'); call('runScenario', ds.run, emp === 'Emma' ? sel : ''); }
   else if (ds.day) call('setSimDate', addDay(today(), Number(ds.day)));
   else if (ds.send) { const r = $('reply'), a = $('asw'); call('sendAsPerson', ds.send, r ? r.value : '', a ? a.value : 'Owner'); }
