@@ -312,7 +312,7 @@ document.addEventListener('click', e => {
   const t = e.target.closest('[data-v],[data-e],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],#seed,#eod,#insadd'); if (!t) return;
   const ds = t.dataset;
   if (ds.v) { view = ds.v; render(); }
-  else if (ds.e) { emp = ds.e; render(); }
+  else if (ds.e) { emp = ds.e; picked = ds.e; render(); }
   else if (ds.c) { sel = ds.c; render(); }
   else if (ds.p) { propSel = ds.p; render(); }
   else if (ds.g) { guestSel = ds.g; render(); }
@@ -331,21 +331,51 @@ document.addEventListener('input', e => { if (e.target.id === 'rs') { resSearch 
 function input() {}
 
 /* ---------- voice: name routing in code, model only after a name is heard ---------- */
-const NAMES = { Elira: ['elira', 'elire', 'eliri', 'elira,'], Dritan: ['dritan', 'dritani', 'dritane', 'dritam'], Arta: ['arta', 'arte', 'arda', 'artah'], Besi: ['besi', 'bessi', 'bezi', 'besim'], Nora: ['nora', 'nore', 'norah', 'nura'] };
+const NAMES = {
+  Elira: ['elira','ilira','elire','eliri','alira','elera','ellira','elyra','eilira','helira','elida','elina','alyra','elia','ilir a'],
+  Dritan: ['drita','dritta','dritan','dritani','dritane','dritam','dreetan','dryton','dritton','britan','brittan','tritan','dritana','dridan','dritn','dreton'],
+  Arta: ['arta','artha','arte','arda','artah','harta','aarta','arter','ertha','arita','arda','art'],
+  Besi: ['besi','bessi','bezi','besim','beci','bessie','bese','becie','bethi','pesi','bezzy','becy'],
+  Nora: ['nora','norah','nore','nura','noura','norra','nur','noor','nara']
+};
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9\s]/g, ' ');
-let lastAgent = '', lastAt = 0, rec = null, micOn = false, speaking = false, langIdx = 0, gotSpeech = false, busy = false;
+let picked = '', lastAgent = '', lastAt = 0, rec = null, micOn = false, speaking = false, langIdx = 0, gotSpeech = false, busy = false;
+function lev(a, b) {
+  const m = a.length, n = b.length, d = [];
+  for (let i = 0; i <= m; i++) { d[i] = [i]; }
+  for (let j = 1; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[m][n];
+}
+/* which agent does this single word (or two words glued together) sound like? exact alias first, then one-letter fuzzy */
+function matchName(w) {
+  if (!w || w.length < 3) return '';
+  for (const a in NAMES) if (NAMES[a].includes(w)) return a;
+  for (const a in NAMES) {
+    const c = a.toLowerCase();
+    if (w.length >= 4 && w[0] === c[0] && lev(w, c) <= 1) return a;
+    if (c.length >= 5 && w.length >= 5 && lev(w, c) <= 2 && w[0] === c[0]) return a;
+    if ((a === 'Dritan' || a === 'Elira') && w.length >= 4 && w.slice(0, 3) === c.slice(0, 3)) return a;
+  }
+  return '';
+}
 function route(text) {
-  const w = norm(text).split(/\s+/).filter(Boolean);
-  for (let i = 0; i < Math.min(w.length, 5); i++) for (const a in NAMES) if (NAMES[a].includes(w[i])) return { agent: a, text: text.split(/\s+/).filter((_, j) => j !== i).join(' ').replace(/^[,.\s]+/, '') || 'What is going on?' };
-  if (lastAgent && Date.now() - lastAt < 30000) return { agent: lastAgent, text };
+  const raw = text.split(/\s+/).filter(Boolean), w = raw.map(x => norm(x).replace(/\s+/g, ''));
+  for (let i = 0; i < Math.min(w.length, 6); i++) {
+    let a = matchName(w[i]), used = 1;
+    if (!a && i + 1 < w.length) { a = matchName(w[i] + w[i + 1]); used = 2; }
+    if (a) { const rest = raw.filter((_, j) => j < i || j >= i + used).join(' ').replace(/^(hey|hi|hello|ok|okay|ej|tungjatjeta|pershendetje|përshëndetje)[,.\s]+/i, '').replace(/^[,.\s]+/, ''); return { agent: a, text: rest || 'What is going on?', matched: raw.slice(i, i + used).join(' ') }; }
+  }
+  if (picked) return { agent: picked, text, matched: '', kept: true, why: 'the agent you selected in the panel' };
+  if (lastAgent && Date.now() - lastAt < 300000) return { agent: lastAgent, text, matched: '', kept: true, why: 'the last agent' };
   return null;
 }
 function curLang() { const v = $('lang').value; return v === 'auto' ? ['en-US', 'sq-AL'][langIdx] : v; }
 function startRec() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { toast('This browser has no speech recognition. Use Chrome.', true); micOn = false; micUi(); return; }
-  rec = new SR(); rec.continuous = true; rec.interimResults = false; rec.lang = curLang();
-  rec.onresult = e => { for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) { gotSpeech = true; heard(e.results[i][0].transcript); } };
+  rec = new SR(); rec.continuous = true; rec.interimResults = false; rec.maxAlternatives = 4; rec.lang = curLang();
+  rec.onresult = e => { for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) { gotSpeech = true; heard(e.results[i][0].transcript, Array.prototype.map.call(e.results[i], x => x.transcript)); } };
   rec.onerror = e => { $('heard').textContent = 'Mic: ' + e.error + (e.error === 'not-allowed' || e.error === 'service-not-allowed' ? ' (the browser blocks speech recognition inside this Apps Script page)' : ''); if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { micOn = false; micUi(); } };
   rec.onend = () => { if (micOn && !speaking && !busy) { if ($('lang').value === 'auto' && !gotSpeech) langIdx ^= 1; gotSpeech = false; setTimeout(() => { if (micOn && !speaking) { try { startRec(); } catch (x) {} } }, 200); } };
   try { rec.start(); } catch (x) {}
@@ -355,10 +385,15 @@ $('mic').onclick = () => { micOn = !micOn; micUi(); if (micOn) { gotSpeech = fal
     if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) navigator.mediaDevices.getUserMedia({ audio: true }).then(s => { s.getTracks().forEach(t => t.stop()); $('heard').textContent = 'Microphone access OK. Listening…'; }).catch(er => { $('heard').textContent = 'Microphone blocked: ' + er.name + '. Apps Script pages cannot use the mic in some browsers; use the voice page link instead.'; micOn = false; micUi(); });
     else { $('heard').textContent = 'This page cannot reach the microphone (browser sandbox).'; micOn = false; micUi(); }
     startRec(); } else { $('heard').textContent = ''; try { rec && rec.stop(); } catch (x) {} speechSynthesis.cancel(); } };
-function heard(t) {
-  $('heard').textContent = 'Heard (' + (rec ? rec.lang : '') + '): ' + t;
-  const r = route(t);
-  if (!r) { $('heard').textContent += '  — no agent name, ignored (no AI call)'; return; }
+function heard(t, alts) {
+  alts = (alts && alts.length ? alts : [t]);
+  console.log('[voice] raw alternatives:', JSON.stringify(alts), 'lang', rec ? rec.lang : '');
+  let r = null, used = t;
+  for (const a of alts) { const x = route(a); if (x && !x.kept) { r = x; used = a; break; } }
+  if (!r) r = route(t);
+  $('heard').textContent = 'Heard raw (' + (rec ? rec.lang : $('lang').value) + '): "' + t + '"' + (alts.length > 1 ? '  | other guesses: ' + alts.slice(1).map(x => '"' + x + '"').join(', ') : '');
+  if (!r) { $('heard').textContent += '  → no agent name recognised and none selected. Tap an agent in the right-hand panel, or say Elira, Dritan, Arta, Besi or Nora (nothing was sent).'; return; }
+  $('heard').textContent += '  → ' + (r.kept ? 'no name heard, sent to ' + r.agent + ' (' + r.why + ')' : r.agent + ' (matched "' + r.matched + '"' + (used !== t ? ' in another guess' : '') + ')');
   ask(r.agent, r.text);
 }
 function ask(agent, text) {
