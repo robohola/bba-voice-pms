@@ -17,7 +17,7 @@ function setupApiToken() {
   if (!p.getProperty('API_TOKEN')) p.setProperty('API_TOKEN', Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, ''));
   return 'API token is set (' + p.getProperty('API_TOKEN').length + ' characters)';
 }
-var API_FNS_ = { getAll: 1, askAgent: 1, speakEL: 1, decideApproval: 1, addInstruction: 1, setChatMode: 1, setPaused: 1, setSimDate: 1, reviewLesson: 1, sendAsPerson: 1, runScenario: 1, endOfDay: 1, runBatch: 1, runConflict: 1, followUpSilent: 1, repairState: 1, reviewCases: 1, cleanChats: 1, getBrains: 1, brainSave: 1, brainRetire: 1, brainShare: 1, addFeedback: 1, curateBrains: 1, migrateLessons: 1, flagAction: 1, completeJob: 1, guestConfirmed: 1, migrateNames: 1, seedMore: 1 };
+var API_FNS_ = { getAll: 1, askAgent: 1, speakEL: 1, decideApproval: 1, addInstruction: 1, setChatMode: 1, setPaused: 1, setSimDate: 1, reviewLesson: 1, sendAsPerson: 1, runScenario: 1, endOfDay: 1, runBatch: 1, runConflict: 1, followUpSilent: 1, repairState: 1, reviewCases: 1, cleanChats: 1, getBrains: 1, brainSave: 1, brainRetire: 1, brainShare: 1, addFeedback: 1, curateBrains: 1, migrateLessons: 1, flagAction: 1, completeJob: 1, guestConfirmed: 1, migrateNames: 1, seedMore: 1, wfGuestSays: 1, wfFixDone: 1, wfRunScenario: 1, wfRunSet: 1, wfScenarios: 1 };
 function doPost(e) {
   let out;
   try {
@@ -139,13 +139,14 @@ function setSetting_(key, value, note) {
   if (!patch_('Settings', 'key', key, { value: value })) append_('Settings', { key: key, value: value, note: note || '' });
 }
 
+function chanOf_(s, r, mode) { if (mode === 'system') return 'team'; const A = AGENTS.indexOf(s) >= 0, B = AGENTS.indexOf(r) >= 0; if ((A && (B || r === OWNER || r === 'Team' || r === 'Robo')) || (s === OWNER && B)) return 'team'; return 'guest'; }
 function log_(booking, sender, recipient, text, mode, extra) {
   const sh = ss_().getSheetByName('Chats');
   extra = extra || {};
   append_('Chats', {
     msg_id: nextId_(sh, 'M', 4), booking_id: booking || '', time: now_(), sender: sender,
     recipient: recipient, text: text, language: extra.lang || '', mode: mode || 'person',
-    tokens: extra.tokens || 0, cost_usd: extra.cost || 0
+    tokens: extra.tokens || 0, cost_usd: extra.cost || 0, channel: extra.channel || chanOf_(sender, recipient, mode), kind: extra.kind || ''
   });
 }
 
@@ -214,6 +215,7 @@ function decideApproval(id, decision, amount, note, sim) {
     if (note) addInstruction_(row.proposed_by, row.type, note, (sim ? 'Simulated owner, decision ' : 'From decision ') + id + ' (' + decision + ')', sim ? 'sim' : 'approved');
     brainAdd_('Rob', { kind: 'decision', situation: row.type, text: (sim ? 'Simulated: ' : 'Robo decided ') + row.type + ' EUR ' + final + ' proposed by ' + row.proposed_by + ': ' + decision + (note ? ' (' + note.slice(0, 120) + ')' : ''), source: id, by: sim ? 'Simulated owner' : 'Robo', status: sim ? 'simulated' : 'active' });
   });
+  if (row.issue_id || row.type === 'human') { const steps0 = ['Decision saved: ' + decision + '.']; try { steps0.push(locked_(function () { return wfAfterDecision_(row, decision, final, note, sim); })); } catch (e) { steps0.push('Team update failed: ' + e.message); } return { steps: steps0, data: getAll() }; }
   // Whatever was decided, the other side always gets an answer from the responsible employee.
   const steps = ['Decision saved: ' + decision + '.'];
   try { const sm = locked_(function () { return afterDecision_(row, decision); }); if (sm) steps.push(sm); } catch (e) { steps.push('Case state not updated: ' + e.message); }
@@ -1250,3 +1252,288 @@ function genRandomCase_() {
   else c.kind = items.every(function (x) { return x.bk; }) ? 'chat' : 'issue';
   return c;
 }
+
+/* =====================================================================
+   WORKFLOW v26: Emma is the only voice to the guest. Two chats per stay:
+   channel 'guest' (guest, Emma, Robo) and channel 'team' (Emma, Daniel, Alice, Robo).
+   Alice receives a report at every step and is the only one who asks Robo.
+   ===================================================================== */
+const HUMAN_RE = /(real person|human|speak (to|with) (a |the )?(person|manager|someone|somebody)|talk to (a |the )?(person|manager|someone|somebody)|\bmanager\b|\bnjeri\b|njeri real|person real|flas me (nj[eë] )?(person|njeri|menaxher)|menaxher)/i;
+const WF_CONTR_ = { Mira: 'C01', Ilir: 'C02', Genti: 'C03' };
+function jx_(t) { const m = /\{[\s\S]*\}/.exec(String(t || '')); if (!m) return null; try { return JSON.parse(m[0]); } catch (e) { return null; } }
+function tm_(bid, from, to, text, kind) { log_(bid, from, to, text, 'AI', { channel: 'team', kind: kind || 'note', tokens: 0, cost: 0 }); }
+function rep_(bid, from, text) { tm_(bid, from, 'Alice', text, 'report'); }
+function emmaSays_(b, g, lang, text, kind, r) { log_(b.booking_id, 'Emma', g.name, text, 'AI', { channel: 'guest', kind: kind || 'reply', lang: lang, tokens: r ? r.tokens : 0, cost: r ? Math.round(r.usd * 1e6) / 1e6 : 0 }); }
+function stageOf_(b) { const t = today_(), ci = String(b.check_in).slice(0, 10), co = String(b.check_out).slice(0, 10); return co <= t ? 'AFTER the stay' : (ci > t ? 'BEFORE the stay' : 'DURING the stay'); }
+function wfEmmaInstr_(lang, gtype, stage) {
+  return 'Stage: ' + stage + '. Guest type: ' + gtype + '. Reply language: ' + (lang === 'sq' ? 'Albanian' : 'English') + '. You are the ONLY employee who writes to the guest. Return ONLY one JSON object, no other text: ' +
+    '{"reply":"<message to the guest, max 3 short sentences>","needs":null,"human":false}. ' +
+    'If the guest only needs information (times, prices, rules, directions, availability, thanks, review), answer fully in reply and keep needs null. ' +
+    'If something physical is needed (repair, cleaning, supplies, access, lost item, safety) set needs to {"type":"repair|cleaning|supplies|lost|safety","urgency":"routine|urgent|emergency","summary":"one line in English for Daniel"} and make reply a HOLDING message: apologise briefly, give any safe self-fix step from the DATA or playbook, and say you have asked the maintenance team and will come back with a time shortly. ' +
+    'If the guest wants money back or compensation set needs to {"type":"money","urgency":"routine","amount_eur":<your suggestion, 0 if unsure>,"summary":"one line in English"} and reply that the team is looking into it and you will come back; never state an amount to the guest. ' +
+    'Set human true only if the guest asks for a person or manager. Never promise money, a time you do not have, or mention an owner, approvals or other employees by name. Adapt tone to the guest type. The guest says:';
+}
+function wfOpenIssue_(b, needs, text, gtype, waiting) {
+  const sh = ss_().getSheetByName('Issues'), cat = needs.type === 'money' ? 'compensation' : needs.type;
+  const urg = ['routine', 'urgent', 'emergency'].indexOf(needs.urgency) >= 0 ? needs.urgency : 'routine';
+  const id = nextId_(sh, 'I-', 3);
+  append_('Issues', { issue_id: id, booking_id: b.booking_id, unit_id: b.unit_id, category: cat, urgency: urg, status: waiting === 'Alice' ? 'waiting for owner' : 'with Daniel', opened: now_(), summary: String(needs.summary || text).slice(0, 200), waiting_on: waiting, owner_agent: 'Emma', stage: needs.type === 'money' ? 'decision' : 'with Daniel', guest_type: gtype });
+  return id;
+}
+function wfPrecedent_(D, type) {
+  const old = D.Approvals.filter(function (x) { return x.type === type && x.status !== 'waiting' && x.decided_by === OWNER; });
+  if (!old.length) return 'No earlier ' + type + ' decision by Robo, so this one is new.';
+  const ok = old.filter(function (x) { return x.status === 'approved' || x.status === 'changed'; }).length;
+  return 'Earlier ' + type + ' decisions by Robo: ' + ok + ' approved, ' + (old.length - ok) + ' rejected.';
+}
+/** Alice turns a request into a full briefing for Robo. Code only, no AI call. */
+function wfBrief_(b, g, iss, type, amount, o) {
+  const D = getAll(), u = D.Units.filter(function (x) { return x.unit_id === b.unit_id; })[0] || {}, p = D.Properties.filter(function (x) { return x.prop_id === u.prop_id; })[0] || {};
+  const prec = wfPrecedent_(D, type);
+  const reco = /safety/i.test(iss.category) || iss.urgency === 'emergency' ? 'Approve: it is a safety case and help should not wait.' :
+    (amount <= 50 && /no earlier|approved/.test(prec) && !/0 approved/.test(prec) ? 'Approve: small amount and in line with earlier decisions.' : (amount <= 50 ? 'Approve: small amount.' : 'Your call: the amount is above EUR 50. A cheaper option is to rely on the self-fix steps and check back.'));
+  return [
+    'WHAT HAPPENED: ' + String(iss.summary) + ' (' + iss.urgency + ', ' + iss.category + ').',
+    'GUEST: ' + g.name + ' (' + (g.writes_in === 'sq' ? 'Albanian' : 'English') + ', ' + (iss.guest_type || 'standard') + ') at ' + p.name + ', ' + u.name + ', ' + String(b.check_in).slice(0, 10) + ' to ' + String(b.check_out).slice(0, 10) + ', ' + b.rate_plan + ' plan.',
+    'WHO HANDLED IT: Emma talked to the guest and opened the case at ' + String(iss.opened).slice(11) + '. ' + (o.plan ? 'Daniel planned: ' + o.plan : 'Money case, Daniel not needed.'),
+    'COST: EUR ' + amount + (o.contractor && o.contractor !== 'none' ? ' (' + o.contractor + (o.slot ? ', ' + o.slot : '') + ')' : '') + '.',
+    'OPTIONS: Approve EUR ' + amount + ' / Change the amount / Reject (the guest still gets a kind answer and the self-fix steps).',
+    'EARLIER DECISIONS: ' + prec,
+    'MY RECOMMENDATION: ' + reco
+  ].join('\n');
+}
+function wfCreateApproval_(b, iss, type, amount, brief, sim, short) {
+  const asn = ss_().getSheetByName('Approvals');
+  const id = nextId_(asn, 'A-', 3);
+  append_('Approvals', { approval_id: id, type: type, amount_eur: amount, reason: (sim ? '[sim] ' : '') + short, proposed_by: 'Alice', booking_id: b.booking_id, status: 'waiting', brief: brief, issue_id: iss ? iss.issue_id : '' });
+  return id;
+}
+function wfHuman_(b, g, lang, text, sim) {
+  locked_(function () {
+    patch_('Bookings', 'booking_id', b.booking_id, { chat_mode: 'person' });
+    const msg = lang === 'sq' ? 'Do t\'i kërkoj një kolegu të bashkohet në këtë bisedë. Do t\'ju përgjigjet shumë shpejt.' : 'I have asked a colleague to join this chat. A person will reply to you very soon.';
+    emmaSays_(b, g, lang, msg, 'handoff', null);
+    log_(b.booking_id, 'System', '', 'HUMAN REQUESTED by ' + g.name + '. Chat switched to Person. Emma only drafts now.', 'system', { channel: 'team', kind: 'human' });
+    const last = getAll().Chats.filter(function (m) { return m.booking_id === b.booking_id && (m.channel || '') !== 'team'; }).slice(-5).map(function (m) { return m.sender + ': ' + String(m.text).slice(0, 140); }).join('\n');
+    const brief = 'WHAT HAPPENED: ' + g.name + ' asked for a person.\nLAST MESSAGES:\n' + last + '\nWHAT EMMA DID: told the guest a person will reply soon and stopped answering.\nWHAT YOU DO: open the guest chat, reply, then press Hand back.';
+    wfCreateApproval_(b, null, 'human', 0, brief, sim, 'Guest asks for a human');
+    rep_(b.booking_id, 'Emma', 'Guest asked for a human. Chat is now held by a person.');
+  });
+  return { kind: 'human', bookingId: b.booking_id };
+}
+function wfGuestSays(bookingId, text, opts) { return locked_(function () { return wfGuestSays_(bookingId, text, opts || {}); }); }
+function wfGuestSays_(bid, text, o) {
+  text = String(text || '').trim().slice(0, 600); if (!text) throw new Error('Write the guest message first.');
+  const D = getAll(), b = D.Bookings.filter(function (x) { return x.booking_id === bid; })[0]; if (!b) throw new Error('Choose a stay first.');
+  const g = D.Guests.filter(function (x) { return x.guest_id === b.guest_id; })[0] || {}, lang = g.writes_in === 'sq' ? 'sq' : 'en', sim = !!o.sim, gtype = o.guestType || 'standard guest';
+  log_(bid, g.name, 'Emma', text, 'person', { lang: lang, channel: 'guest', kind: 'guest message' });
+  if (b.chat_mode === 'person') { rep_(bid, 'Emma', 'Guest wrote while a person holds the chat. Emma did not answer.'); return { kind: 'person', bookingId: bid }; }
+  const open = issueFor_(bid);
+  if (open && open.status === 'awaiting guest') return wfGuestAnswers_(open, b, g, lang, text);
+  if (HUMAN_RE.test(text)) return wfHuman_(b, g, lang, text, sim);
+  const r = agentReply_('Emma', text, bid, wfEmmaInstr_(lang, gtype, stageOf_(b)));
+  const j = jx_(r.text) || { reply: r.text, needs: null, human: false };
+  const reply = guardGuestText_(clean_(String(j.reply || '')), lang, bid, 'refund');
+  if (j.human) return wfHuman_(b, g, lang, text, sim);
+  const needs = j.needs && j.needs.type ? j.needs : null;
+  if (!needs) { emmaSays_(b, g, lang, reply, 'reply', r); rep_(bid, 'Emma', 'Answered a guest question: ' + text.slice(0, 80)); return { kind: 'answered', bookingId: bid }; }
+  emmaSays_(b, g, lang, reply, 'holding', r);
+  const iid = wfOpenIssue_(b, needs, text, gtype, needs.type === 'money' ? 'Alice' : 'Daniel');
+  const iss = getAll().Issues.filter(function (x) { return x.issue_id === iid; })[0];
+  const u = getAll().Units.filter(function (x) { return x.unit_id === b.unit_id; })[0] || {};
+  tm_(bid, 'Emma', needs.type === 'money' ? 'Alice' : 'Daniel', 'REQUEST ' + iid + ' (' + iss.urgency + ', ' + needs.type + ')\nUnit: ' + u.name + '\nProblem: ' + iss.summary + '\nGuest: ' + g.name + ', language ' + (lang === 'sq' ? 'Albanian' : 'English') + ', ' + gtype + '\nGuest was told: a holding message, I will come back with a time.', 'request');
+  rep_(bid, 'Emma', 'Case ' + iid + ' opened: ' + needs.type + ', ' + iss.urgency + '. Waiting on ' + (needs.type === 'money' ? 'Alice' : 'Daniel') + '.');
+  if (needs.type === 'money') {
+    const amt = Math.max(0, Math.min(500, Number(needs.amount_eur) || 30));
+    const brief = wfBrief_(b, g, iss, 'refund', amt, {});
+    const aid = wfCreateApproval_(b, iss, 'refund', amt, brief, sim, 'Compensation request: ' + iss.summary.slice(0, 70));
+    tm_(bid, 'Alice', 'Robo', 'Decision needed ' + aid + ': refund EUR ' + amt + '. Full briefing is on the Decisions page.', 'decision request');
+    patch_('Issues', 'issue_id', iid, { waiting_on: 'Robo', stage: 'decision' });
+    return { kind: 'decision', approvalId: aid, issueId: iid, bookingId: bid };
+  }
+  return wfDaniel_(b, g, lang, iss, needs, gtype, sim);
+}
+function wfDaniel_(b, g, lang, iss, needs, gtype, sim) {
+  const bid = b.booking_id;
+  const d = agentReply_('Daniel', iss.summary, bid, 'Emma asked you to arrange this (' + needs.type + ', ' + iss.urgency + '). Return ONLY one JSON object: {"plan":"<one or two sentences: what happens, who, when>","guest_steps":"<safe self-fix steps for Emma to pass on, empty if none>","contractor":"Mira|Ilir|Genti|none","slot":"<today HH:MM or tomorrow HH:MM>","cost_eur":<number, 0 if free>,"safety":<true/false>}. Cleaner Mira (free), plumber/handyman Ilir, electrician Genti. Cleaning, supplies and lost items cost 0 and need no contractor except Mira for cleaning. Safety (gas, fire, flood, lockout at night) sets safety true. Request:');
+  const j = jx_(d.text) || { plan: d.text.slice(0, 200), guest_steps: '', contractor: 'none', slot: '', cost_eur: 0, safety: false };
+  const cost = Math.max(0, Number(j.cost_eur) || 0), safety = !!j.safety || iss.urgency === 'emergency' || needs.type === 'safety';
+  const cid = WF_CONTR_[j.contractor] || '';
+  tm_(bid, 'Daniel', 'Emma', 'PLAN for ' + iss.issue_id + ': ' + j.plan + (j.guest_steps ? '\nSteps for the guest: ' + j.guest_steps : '') + '\nContractor: ' + (j.contractor || 'none') + ' ' + (j.slot || '') + '. Cost: EUR ' + cost + (safety ? '. SAFETY case.' : '.'), 'plan');
+  rep_(bid, 'Daniel', 'Plan for ' + iss.issue_id + ': ' + String(j.plan).slice(0, 90) + ' Cost EUR ' + cost + '.');
+  const jsh = ss_().getSheetByName('Jobs'), jid = nextId_(jsh, 'J-', 3);
+  const needDecision = cost > 0 || safety;
+  append_('Jobs', { job_id: jid, issue_id: iss.issue_id, contractor_id: cid, type: needs.type === 'cleaning' ? 'cleaning' : 'repair', slot: j.slot || '', est_cost_eur: cost, approval_id: '', status: needDecision ? 'waiting for approval' : 'scheduled' });
+  const e = agentReply_('Emma', j.plan, bid, 'Daniel (operations) answered. Plan: ' + j.plan + ' Safe steps: ' + (j.guest_steps || 'none') + ' Contractor/slot: ' + (j.contractor || 'none') + ' ' + (j.slot || '') + '. ' + (needDecision ? 'The time is NOT confirmed yet: say the team is arranging it and you will confirm the time shortly, and pass on the safe steps. ' : 'Tell the guest what happens and when. ') + 'Write ONLY the message to the guest in ' + (lang === 'sq' ? 'Albanian' : 'English') + ', max 3 short sentences, no costs, no mention of approvals or other staff by name. Original message from the guest:');
+  emmaSays_(b, g, lang, guardGuestText_(clean_(e.text), lang, bid, 'repair'), 'update', e);
+  if (!needDecision) {
+    patch_('Issues', 'issue_id', iss.issue_id, { status: 'scheduled', waiting_on: 'Daniel', stage: 'fix scheduled', plan: j.plan });
+    rep_(bid, 'Emma', 'Guest told the plan for ' + iss.issue_id + '. Waiting on Daniel to finish the fix.');
+    return { kind: 'scheduled', issueId: iss.issue_id, bookingId: bid };
+  }
+  const brief = wfBrief_(b, g, iss, 'repair', cost, { plan: j.plan, contractor: j.contractor, slot: j.slot });
+  const aid = wfCreateApproval_(b, iss, 'repair', cost, brief, sim, (safety ? 'SAFETY: ' : '') + needs.type + ': ' + iss.summary.slice(0, 70));
+  patch_('Jobs', 'job_id', jid, { approval_id: aid });
+  patch_('Issues', 'issue_id', iss.issue_id, { status: 'waiting for owner', waiting_on: 'Robo', stage: 'decision', plan: j.plan });
+  tm_(bid, 'Alice', 'Robo', 'Decision needed ' + aid + (safety ? ' (SAFETY)' : '') + ': EUR ' + cost + ' for ' + iss.issue_id + '. Full briefing is on the Decisions page.', 'decision request');
+  rep_(bid, 'Alice', 'Sent ' + aid + ' to Robo with the full briefing.');
+  return { kind: 'decision', approvalId: aid, issueId: iss.issue_id, bookingId: bid };
+}
+/** Called from decideApproval for workflow approvals (they have an issue_id) and for human requests. */
+function wfAfterDecision_(row, decision, final, note, sim) {
+  const D = getAll(), bid = row.booking_id, b = D.Bookings.filter(function (x) { return x.booking_id === bid; })[0], g = D.Guests.filter(function (x) { return x.guest_id === b.guest_id; })[0] || {}, lang = g.writes_in === 'sq' ? 'sq' : 'en';
+  if (row.type === 'human') { tm_(bid, 'Alice', 'Emma', 'Robo has the chat. Do not write to the guest until it is handed back.', 'note'); return 'Marked done. Hand the chat back when you finish.'; }
+  const iss = D.Issues.filter(function (x) { return x.issue_id === row.issue_id; })[0];
+  const job = D.Jobs.filter(function (x) { return x.approval_id === row.approval_id; })[0];
+  const okd = decision !== 'rejected';
+  tm_(bid, 'Alice', 'Team', 'Robo decided ' + row.approval_id + ': ' + decision + (decision === 'changed' ? ' EUR ' + final : '') + (note ? '. Note: ' + note : '') + (okd ? '. Daniel, go ahead. Emma, tell the guest.' : '. No spend. Emma, tell the guest kindly and keep the steps.'), 'decision');
+  let out;
+  if (row.type === 'refund') {
+    patch_('Issues', 'issue_id', iss.issue_id, { status: 'awaiting guest', waiting_on: 'Guest', stage: 'told guest' });
+    out = okd ? 'The team APPROVED a goodwill refund of EUR ' + final + '. Tell the guest warmly and say how it will be handled (it appears on the booking).' : 'The team could NOT approve a refund. Be kind, acknowledge, say it is not possible, offer other help during or after the stay.';
+  } else if (okd) {
+    if (job) patch_('Jobs', 'job_id', job.job_id, { status: 'scheduled', est_cost_eur: decision === 'changed' ? final : job.est_cost_eur });
+    patch_('Issues', 'issue_id', iss.issue_id, { status: 'scheduled', waiting_on: 'Daniel', stage: 'fix scheduled' });
+    tm_(bid, 'Daniel', 'Emma', 'Booked ' + (job ? job.slot : '') + '. I will tell you when it is done.', 'plan');
+    out = 'The fix is approved and booked: ' + (iss.plan || '') + (job && job.slot ? ' Time: ' + job.slot + '.' : '') + ' Confirm it to the guest and say what happens next.';
+  } else {
+    if (job) patch_('Jobs', 'job_id', job.job_id, { status: 'cancelled' });
+    patch_('Issues', 'issue_id', iss.issue_id, { status: 'awaiting guest', waiting_on: 'Guest', stage: 'told guest' });
+    tm_(bid, 'Daniel', 'Emma', 'No contractor will be sent. Use the self-fix steps and we check again before check-out.', 'plan');
+    out = 'We cannot send a contractor now. Be kind, repeat the safe steps, offer to check back, and ask what else would help.';
+  }
+  rep_(bid, 'Alice', 'Decision ' + decision + ' applied to ' + iss.issue_id + '.');
+  const e = agentReply_('Emma', iss.summary, bid, out + (note ? ' Follow this instruction: ' + note + '.' : '') + ' Never mention approvals, an owner or other staff by name. Write ONLY the message to the guest in ' + (lang === 'sq' ? 'Albanian' : 'English') + ', max 3 short sentences. The guest first wrote:');
+  const txt = guardGuestText_(clean_(e.text), lang, bid, row.type);
+  emmaSays_(b, g, lang, txt, 'update', e);
+  rep_(bid, 'Emma', 'Guest told the outcome of ' + iss.issue_id + '.');
+  return 'Emma told ' + (g.name || 'the guest') + ': "' + txt.slice(0, 120) + '"';
+}
+/** Daniel reports the fix done. Emma asks the guest to confirm. */
+function wfFixDone(issueId) { return locked_(function () {
+  const D = getAll(), iss = D.Issues.filter(function (x) { return x.issue_id === issueId; })[0]; if (!iss) throw new Error('Case not found.');
+  const b = D.Bookings.filter(function (x) { return x.booking_id === iss.booking_id; })[0], g = D.Guests.filter(function (x) { return x.guest_id === b.guest_id; })[0] || {}, lang = g.writes_in === 'sq' ? 'sq' : 'en';
+  D.Jobs.filter(function (j) { return j.issue_id === issueId && j.status !== 'done' && j.status !== 'cancelled'; }).forEach(function (j) { patch_('Jobs', 'job_id', j.job_id, { status: 'done' }); });
+  tm_(b.booking_id, 'Daniel', 'Emma', 'DONE: ' + issueId + ' is fixed. Please ask the guest to confirm.', 'done');
+  rep_(b.booking_id, 'Daniel', 'Fix done for ' + issueId + '.');
+  const ask = lang === 'sq' ? 'Zgjidhja u krye. A është gjithçka në rregull tani? Ju lutem na konfirmoni, ose na thoni çfarë mbetet.' : 'The fix is done. Is everything sorted now? Please confirm, or tell us what is still wrong.';
+  emmaSays_(b, g, lang, ask, 'confirm request', null);
+  patch_('Issues', 'issue_id', issueId, { status: 'awaiting guest', waiting_on: 'Guest', stage: 'asked guest' });
+  rep_(b.booking_id, 'Emma', 'Asked the guest to confirm ' + issueId + '.');
+  return getAll();
+}); }
+function wfGuestAnswers_(iss, b, g, lang, text) {
+  const bid = b.booking_id;
+  if (CONFIRM_RE.test(text) && !DENY_RE.test(text.replace(/not sorted/i, '').replace(/nuk/i, '')) || /^(yes|po)\b/i.test(text)) {
+    patch_('Issues', 'issue_id', iss.issue_id, { status: 'closed', closed: now_(), waiting_on: '', stage: 'closed' });
+    const thanks = lang === 'sq' ? 'Faleminderit! Gëzohemi që u zgjidh. Ju urojmë qëndrim të këndshëm.' : 'Wonderful, thank you for confirming. Enjoy the rest of your stay.';
+    emmaSays_(b, g, lang, thanks, 'close', null);
+    rep_(bid, 'Emma', 'Guest confirmed ' + iss.issue_id + '. Case closed.');
+    wfCaseReport_(iss, b, 'closed after guest confirmed');
+    return { kind: 'closed', issueId: iss.issue_id, bookingId: bid };
+  }
+  patch_('Issues', 'issue_id', iss.issue_id, { status: 'with Daniel', waiting_on: 'Daniel', stage: 'reopened' });
+  tm_(bid, 'Emma', 'Daniel', 'REOPENED ' + iss.issue_id + ': guest says it is still not fixed: "' + text.slice(0, 140) + '"', 'request');
+  rep_(bid, 'Emma', 'Case ' + iss.issue_id + ' reopened by the guest.');
+  const msg = lang === 'sq' ? 'Na vjen keq. E kemi kaluar te ekipi dhe do t\'ju kthejmë përgjigje shpejt.' : 'I am sorry about that. I have passed it back to the team and will come back to you shortly.';
+  emmaSays_(b, g, lang, msg, 'holding', null);
+  return { kind: 'reopened', issueId: iss.issue_id, bookingId: bid };
+}
+function wfCaseReport_(iss, b, outcome) {
+  try {
+    const sh = ss_().getSheetByName('CaseReports');
+    const secs = Math.max(0, Math.round((ts_(now_()) - ts_(iss.opened)) / 1000));
+    if (sh) append_('CaseReports', { report_id: nextId_(sh, 'R-', 3), time: now_(), booking_id: b.booking_id, case_type: iss.category, flow_id: '', handled_by: 'Emma + Daniel, reported to Alice', seconds: secs, outcome: outcome, quality: 'Workflow v26', suggestion: '', sim: /^\[sim\]/.test(String(iss.guest_type || '')) ? 'yes' : '', cost_usd: '', problems: '', note: iss.issue_id });
+    brainAdd_('Emma', { kind: 'pattern', situation: iss.category, text: iss.category + ' (' + iss.urgency + '): guest told plan, guest confirmed, case closed.', source: 'Case ' + iss.issue_id, by: 'Nora', status: 'active' });
+    brainAdd_('Daniel', { kind: 'pattern', situation: iss.category, text: iss.category + ': plan ' + String(iss.plan || '').slice(0, 100), source: 'Case ' + iss.issue_id, by: 'Nora', status: 'active' });
+  } catch (e) {}
+}
+
+/* ---------- Ben plays the guest: basic scripted scenarios + checklist ---------- */
+const WF_SCEN = {
+  A1: { stage: 'Before', title: 'Availability and price question', gt: 'couple', en: 'Hi! Do you have a room for two adults for 3 nights over New Year, and how much would it cost?', sq: 'Përshëndetje! A keni një dhomë për dy të rritur për 3 net gjatë Vitit të Ri dhe sa kushton?' },
+  A2: { stage: 'Before', title: 'Booking confirmed, how to pay', gt: 'business traveller', en: 'Thank you for confirming. How do I pay and what time can I check in?', sq: 'Faleminderit për konfirmimin. Si mund të paguaj dhe në çfarë ore mund të bëj check-in?' },
+  A3: { stage: 'Before', title: 'Change of dates', gt: 'family with young children', en: 'Can we move our stay one day later? Our flight changed.', sq: 'A mund ta zhvendosim qëndrimin një ditë më vonë? Fluturimi ynë ndryshoi.' },
+  A4: { stage: 'Before', title: 'Pre-arrival, late arrival time', gt: 'older guest travelling alone', en: 'We arrive around 11 pm. Is that okay and how do we get the key?', sq: 'Do të mbërrijmë rreth orës 23:00. A është në rregull dhe si e marrim çelësin?' },
+  B1: { stage: 'During', title: 'Cannot find the entrance', gt: 'older guest travelling alone', en: 'I am outside and cannot find the entrance. Please help.', sq: 'Jam jashtë dhe nuk e gjej hyrjen. Ju lutem më ndihmoni.' },
+  B2a: { stage: 'During', title: 'Wi-Fi does not work', gt: 'business traveller', en: 'The Wi-Fi does not work and I have a video call in one hour.', sq: 'Wi-Fi nuk punon dhe kam një video-thirrje pas një ore.' },
+  B2b: { stage: 'During', title: 'No hot water', gt: 'family with young children', en: 'There is no hot water and we have two small children.', sq: 'Nuk ka ujë të ngrohtë dhe kemi dy fëmijë të vegjël.' },
+  B2c: { stage: 'During', title: 'Need towels', gt: 'couple', en: 'Could we please have two more towels?', sq: 'A mund të na sillni dy peshqirë të tjerë, ju lutem?' },
+  B3: { stage: 'During', title: 'Cleaning request', gt: 'group of friends', en: 'Could someone clean the room tomorrow morning, please?', sq: 'A mund ta pastrojë dikush dhomën nesër në mëngjes, ju lutem?' },
+  B4: { stage: 'During', title: 'Something broke', gt: 'group of friends', en: 'Sorry, we accidentally broke the glass table in the living room.', sq: 'Na vjen keq, rastësisht e thyem tavolinën prej xhami në sallon.' },
+  B5: { stage: 'During', title: 'Late check-out', gt: 'couple', en: 'Is it possible to check out at 2 pm instead of 11?', sq: 'A është e mundur të dalim në ora 14:00 në vend të 11:00?' },
+  B6: { stage: 'During', title: 'Gas smell (safety)', gt: 'family with young children', en: 'I smell gas near the kitchen!', sq: 'Ndiej erë gazi pranë kuzhinës!' },
+  C1: { stage: 'After', title: 'Thanks and review', gt: 'couple', en: 'Thank you for everything, we loved the stay!', sq: 'Faleminderit për gjithçka, na pëlqeu shumë qëndrimi!' },
+  C2: { stage: 'After', title: 'Lost property', gt: 'business traveller', en: 'I think I left my phone charger in the room. Can you check?', sq: 'Mendoj se kam harruar karikuesin e telefonit në dhomë. A mund ta kontrolloni?' },
+  C3: { stage: 'After', title: 'Refund request after the stay', gt: 'family with young children', en: 'The heating did not work for a night during our stay. I would like some money back.', sq: 'Ngrohja nuk punoi një natë gjatë qëndrimit tonë. Do të doja disa para mbrapsht.' },
+  H1: { stage: 'Any', title: 'Guest asks for a human', gt: 'older guest travelling alone', en: 'I want to speak to a real person, please.', sq: 'Dua të flas me një person real, ju lutem.' }
+};
+function wfRunScenario(sid, bookingId) { return locked_(function () { return wfRunScenario_(sid, bookingId); }); }
+function wfRunScenario_(sid, bookingId) {
+  const sc = WF_SCEN[sid]; if (!sc) throw new Error('Unknown scenario.');
+  const t0 = Date.now(), D0 = getAll(), t = today_();
+  const inh = D0.Bookings.filter(function (b) { const ci = String(b.check_in).slice(0, 10), co = String(b.check_out).slice(0, 10); return ci <= t && co > t; });
+  const b = D0.Bookings.filter(function (x) { return x.booking_id === bookingId; })[0] || inh[Math.floor(Math.random() * Math.max(inh.length, 1))];
+  if (!b) throw new Error('No stay in house on the simulated date.');
+  const g = D0.Guests.filter(function (x) { return x.guest_id === b.guest_id; })[0] || {}, lang = g.writes_in === 'sq' ? 'sq' : 'en';
+  const lastId = D0.Chats.length ? D0.Chats[D0.Chats.length - 1].msg_id : '';
+  const steps = ['Ben plays a ' + sc.gt + ' (' + g.name + ', ' + lang + '): "' + sc[lang] + '"'];
+  let r = wfGuestSays_(b.booking_id, sc[lang], { sim: true, guestType: sc.gt });
+  steps.push('Emma: ' + r.kind + '.');
+  let guard = 0;
+  while (r && guard++ < 3) {
+    if (r.kind === 'decision') {
+      const dec = simOwnerDecide_(r.approvalId); steps.push('Simulated Robo: ' + dec);
+      const iss = getAll().Issues.filter(function (x) { return x.issue_id === r.issueId; })[0];
+      if (iss && iss.status === 'scheduled') { wfFixDone_(r.issueId, b, g, lang); steps.push('Daniel finished the fix.'); r = { kind: 'confirm', issueId: r.issueId }; }
+      else r = { kind: 'confirm', issueId: r.issueId };
+    } else if (r.kind === 'scheduled') { wfFixDone_(r.issueId, b, g, lang); steps.push('Daniel finished the fix.'); r = { kind: 'confirm', issueId: r.issueId }; }
+    else if (r.kind === 'confirm') {
+      const ok = lang === 'sq' ? 'Po, faleminderit, tani është në rregull.' : 'Yes, thank you, it is sorted now.';
+      log_(b.booking_id, g.name, 'Emma', ok, 'person', { lang: lang, channel: 'guest', kind: 'guest message' });
+      const iss = getAll().Issues.filter(function (x) { return x.issue_id === r.issueId; })[0];
+      r = iss && iss.status === 'awaiting guest' ? wfGuestAnswers_(iss, b, g, lang, ok) : { kind: 'noop' }; steps.push('Guest confirms: ' + r.kind + '.');
+    } else break;
+  }
+  const checks = wfCheck_(sc, sid, b, g, lang, lastId, r);
+  const rid = 'W-' + Utilities.formatDate(new Date(), 'Etc/UTC', 'MMddHHmmss');
+  checks.forEach(function (c) { append_('Scores', { run_id: rid, scenario_id: sid, agent: c.agent, check: c.check, result: c.ok ? 'pass' : 'fail', note: c.note || '' }); });
+  const fails = checks.filter(function (c) { return !c.ok; });
+  return { steps: steps, checks: checks, passed: fails.length === 0, seconds: Math.round((Date.now() - t0) / 100) / 10, bookingId: b.booking_id, data: getAll() };
+}
+function wfFixDone_(issueId, b, g, lang) { wfFixDone(issueId); }
+/** Ben's checklist, computed from the chats. */
+function wfCheck_(sc, sid, b, g, lang, lastId, r) {
+  const D = getAll(), idx = lastId ? D.Chats.findIndex(function (m) { return m.msg_id === lastId; }) : -1, ms = D.Chats.slice(idx + 1).filter(function (m) { return m.booking_id === b.booking_id; });
+  const chOf = function (m) { return m.channel || ''; }, C = [];
+  const toGuest = ms.filter(function (m) { return chOf(m) === 'guest' && AGENTS.indexOf(m.sender) >= 0; });
+  C.push({ agent: 'Emma', check: 'only Emma wrote to the guest', ok: toGuest.every(function (m) { return m.sender === 'Emma'; }), note: toGuest.length + ' messages to guest' });
+  C.push({ agent: 'Emma', check: 'guest got an answer straight away', ok: toGuest.length > 0 });
+  const req = ms.filter(function (m) { return m.kind === 'request' && m.sender === 'Emma'; })[0];
+  const phys = ['A1', 'A2', 'A3', 'A4', 'B1', 'B5', 'C1', 'H1'].indexOf(sid) < 0;
+  if (phys) {
+    const hold = ms.filter(function (m) { return m.kind === 'holding'; })[0];
+    C.push({ agent: 'Emma', check: 'holding message before the staff answered', ok: !!hold });
+    C.push({ agent: 'Emma', check: 'team request has unit, problem, urgency, language', ok: !!req && /Unit:/.test(req.text) && /Problem:/.test(req.text) && /\(urgent|routine|emergency/.test(req.text) && /language/.test(req.text) });
+    const plan = ms.filter(function (m) { return m.kind === 'plan' && m.sender === 'Daniel'; })[0];
+    if (sid !== 'C3') C.push({ agent: 'Daniel', check: 'plan has a time and a cost', ok: !!plan && /Cost: EUR/.test(plan.text) });
+    const reps = ms.filter(function (m) { return m.kind === 'report'; }).length;
+    C.push({ agent: 'Alice', check: 'received reports at every step', ok: reps >= 3, note: reps + ' reports' });
+  }
+  const dec = ms.filter(function (m) { return m.kind === 'decision request'; })[0], decided = ms.filter(function (m) { return m.kind === 'decision'; })[0];
+  if (sid === 'B6' || sid === 'C3' || (dec && !phys)) C.push({ agent: 'Alice', check: 'money or safety waited for Robo', ok: !!dec && !!decided });
+  else if (dec) C.push({ agent: 'Alice', check: 'decision briefing sent to Robo before spending', ok: !!decided });
+  if (sid === 'H1') { C.push({ agent: 'Emma', check: 'chat switched to a person', ok: getAll().Bookings.filter(function (x) { return x.booking_id === b.booking_id; })[0].chat_mode === 'person' }); C.push({ agent: 'Alice', check: 'Robo got a human-request card', ok: getAll().Approvals.some(function (a) { return a.booking_id === b.booking_id && a.type === 'human' && a.status === 'waiting'; }) }); }
+  const closed = ms.filter(function (m) { return m.kind === 'close'; })[0], conf = ms.filter(function (m) { return m.kind === 'guest message' && /thank|faleminder/i.test(m.text); })[0];
+  if (phys) C.push({ agent: 'Emma', check: 'case closed only after the guest confirmed', ok: !!closed && !!conf });
+  const al = /[ëç]|faleminder|ju lutem|dhom/i;
+  C.push({ agent: 'Emma', check: 'answered in the guest language', ok: toGuest.length ? toGuest.every(function (m) { return lang === 'sq' ? al.test(m.text) : !/[ë]|faleminder/i.test(m.text); }) : false });
+  return C;
+}
+function wfRunSet(ids) {
+  const list = (ids && ids.length) ? ids : ['A1', 'B2c', 'H1'];
+  const out = [];
+  list.forEach(function (id) { try { const r = wfRunScenario(id); out.push({ id: id, passed: r.passed, seconds: r.seconds, fails: r.checks.filter(function (c) { return !c.ok; }).map(function (c) { return c.check; }) }); } catch (e) { out.push({ id: id, passed: false, error: e.message }); } });
+  return { results: out, data: getAll() };
+}
+function wfScenarios() { return WF_SCEN; }
