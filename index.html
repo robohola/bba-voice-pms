@@ -11,13 +11,7 @@
 html,body{margin:0;height:100%}
 body{font:15px/1.45 Arial,Helvetica,sans-serif;color:var(--ink);background:var(--bg);padding-bottom:190px}
 header{position:sticky;top:0;z-index:5;background:var(--blue);color:#fff;padding:8px 16px}
-header{display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 12px}
-header h1{margin:0 0 2px;font-size:20px}
-header nav{grid-column:1/-1}
-header #emps{margin:0;justify-content:flex-end;flex-wrap:nowrap}
-header #emps button{background:transparent;color:#fff;border-color:#fff;min-height:34px}
-header #emps button.on{background:#fff;color:var(--blue)}
-header #emps::before{content:'Employees:';align-self:center;font-size:13px;margin-right:4px;opacity:.85}
+header h1{margin:0 0 6px;font-size:20px}
 nav{display:flex;gap:6px;overflow-x:auto}
 nav button{flex:none;min-height:38px;padding:0 13px;border:1px solid rgba(255,255,255,.35);border-radius:8px;background:transparent;color:#fff;font:600 14px Arial;cursor:pointer}
 nav button.on{background:#fff;color:var(--blue)}
@@ -89,7 +83,7 @@ td{border-bottom:1px solid var(--line);padding:6px;vertical-align:top}
 </style>
 </head>
 <body>
-<header><h1>Berat PMS</h1><div id="emps"></div><nav id="nav"></nav></header>
+<header><h1>Berat PMS</h1><nav id="nav"></nav></header>
 <div id="ban" class="banner" style="display:none">All agents are paused. No AI calls are made.</div>
 <div id="wrap"><main id="main"><p>Loading from the Sheet…</p></main><div id="dv" title="Drag to resize"><button id="dvb" title="Hide employees">▶</button></div><aside id="side" aria-label="Employees"></aside></div>
 <div id="cmd">
@@ -314,8 +308,7 @@ function render() {
   const y = window.scrollY;
   $('main').innerHTML = (S('data_mode') === 'SAMPLE' ? '<p class="sample">Simulated data. Simulated date: ' + esc(today()) + '.</p>' : '') + V[view]();
   const n = window.__n || {};
-  $('emps').innerHTML = EMPS.map(v => `<button data-e="${v}" class="${v === emp && !$('wrap').classList.contains('col') ? 'on' : ''}">${v}${n[v] ? `<span class="n">${n[v]}</span>` : ''}</button>`).join('');
-  $('side').innerHTML = '<h2>' + emp + '</h2>' + V[emp]();
+  $('side').innerHTML = '<h2>Employees</h2><div id="emps">' + EMPS.map(v => `<button data-e="${v}" class="${v === emp ? 'on' : ''}">${v}${n[v] ? `<span class="n">${n[v]}</span>` : ''}</button>`).join('') + '</div>' + V[emp]();
   window.scrollTo(0, y);
 }
 
@@ -323,7 +316,7 @@ document.addEventListener('click', e => {
   const t = e.target.closest('[data-v],[data-e],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],#seed,#eod,#insadd'); if (!t) return;
   const ds = t.dataset;
   if (ds.v) { view = ds.v; render(); }
-  else if (ds.e) { const w = $('wrap'), shut = w.classList.contains('col'); if (!shut && emp === ds.e) { w.classList.add('col'); $('dvb').textContent = '◀'; } else { w.classList.remove('col'); $('dvb').textContent = '▶'; } try { localStorage.setItem('bba_col', w.classList.contains('col') ? '1' : '0'); } catch (x) {} emp = ds.e; picked = ds.e; render(); }
+  else if (ds.e) { emp = ds.e; picked = ds.e; render(); }
   else if (ds.c) { sel = ds.c; render(); }
   else if (ds.p) { propSel = ds.p; render(); }
   else if (ds.g) { guestSel = ds.g; render(); }
