@@ -207,13 +207,13 @@ function decideApproval(id, decision, amount, note, sim) {
   const steps = ['Decision saved: ' + decision + '.'];
   try { const sm = locked_(function () { return afterDecision_(row, decision); }); if (sm) steps.push(sm); } catch (e) { steps.push('Case state not updated: ' + e.message); }
   if (row.type === 'conflict') { steps.push(resolveConflict_(row, decision)); return { steps: steps, data: getAll() }; }
-  try { steps.push(replyToGuest_(row, decision, final, note)); }
+  try { steps.push(replyToGuest_(row, decision, final, note, sim)); }
   catch (e) { steps.push('The reply to the guest could not be written (' + e.message + '). Open the guest chat and send one.'); }
   return { steps: steps, data: getAll() };
 }
 
 /** After every decision the employee who proposed it writes to the guest, in the guest's language, in their own name. */
-function replyToGuest_(row, decision, final, note) {
+function replyToGuest_(row, decision, final, note, fast) {
   const D = getAll();
   const b = D.Bookings.filter(function (x) { return x.booking_id === row.booking_id; })[0];
   if (!b) return 'This item has no guest chat, so no message was sent.';
@@ -229,6 +229,7 @@ function replyToGuest_(row, decision, final, note) {
   outcome += (note ? ' Follow this instruction for what to say: ' + note + '.' : '') + ' Never mention an owner, an approval process or who decided. Write only the message to the guest, in ' + (sq ? 'Albanian' : 'English') + '. The guest request was:';
   let text = '', cost = { lang: lang, tokens: 0, cost: 0 }, ai = true;
   try {
+    if (fast) throw new Error('quick wording');
     const r = agentReply_(who, row.reason, b.booking_id, outcome);
     text = clean_(r.text); cost = { lang: lang, tokens: r.tokens, cost: Math.round(r.usd * 1e6) / 1e6 };
   } catch (e) {
@@ -242,7 +243,7 @@ function replyToGuest_(row, decision, final, note) {
   }
   locked_(function () {
     log_(b.booking_id, who, g.name, text, 'AI', cost);
-    log_(b.booking_id, 'System', '', who + ' answered the guest after the decision (' + decision + ').' + (ai ? '' : ' Standard wording used because the AI was unavailable.'), 'system');
+    log_(b.booking_id, 'System', '', who + ' answered the guest after the decision (' + decision + ').' + (ai ? '' : (fast ? ' Quick standard wording (simulation speed).' : ' Standard wording used because the AI was unavailable.')), 'system');
   });
   return who + ' wrote to ' + (g.name || 'the guest') + ': "' + text.slice(0, 140) + (text.length > 140 ? '…' : '') + '"';
 }
@@ -446,7 +447,7 @@ function agentReply_(agent, text, bookingId, instruction) {
   const cache = CacheService.getScriptCache();
   const hit = cache.get(key);
   if (hit) return { text: hit, tokens: 0, usd: 0, cached: true };
-  const r = callClaude_(agent, system, user);
+  const r = callClaude_(agent, system, user, SIMMODE_ ? 220 : undefined);
   cache.put(key, r.text, 21600);
   return r;
 }
@@ -543,7 +544,7 @@ const SIM = {
   heatwave: [
     { kind: 'money', issue: true, proposer: 'Daniel', ptype: 'repair', cat: 'air conditioning', urg: 'urgent', amt: 70, instr: 'It is a heatwave and the air conditioning has stopped. Give safe cooling tips (fan, shade, water), say the team is arranging a repair after approval. Do not state a cost.', en: 'The air conditioning stopped and it is 38 degrees. The baby cannot sleep.', sq: 'Ajri i kondicionuar u fik dhe janë 38 gradë. Foshnja nuk fle dot.' }],
   wrongdates: [
-    { kind: 'chat', instr: 'The guest says the dates on their booking are wrong. Check the stay dates in the DATA, state them, and say the team will correct them if they differ. Do not promise a price change.', en: 'The dates in my booking confirmation are wrong, I booked for a different weekend.', sq: 'Datat në konfirmimin e rezervimit janë gabim, unë rezervova për fundjavën tjetër.' }],
+    { kind: 'chat', dates: true, instr: 'The guest says the dates on the booking are wrong. State the exact stay dates and the unit name from the DATA. If they differ from what the guest says, apologise and say the team checks it and corrects it. Never agree the data is wrong without checking and never promise a price change.', en: 'My confirmation says {ci} to {co}, but I booked {wi} to {wo}. Please correct it.', sq: 'Konfirmimi im thotë {ci} deri {co}, por unë rezervova {wi} deri {wo}. Ju lutem korrigjojeni.' }],
   payment: [
     { kind: 'money', issue: false, proposer: 'Emma', ptype: 'refund', cat: 'payment', amt: 40, instr: 'The guest says the card was charged twice. Apologise, say the team checks the payments and comes back. Do not promise a refund amount.', en: 'My card was charged twice for this stay. Please fix it.', sq: 'Karta ime u tarifua dy herë për këtë qëndrim. Ju lutem rregullojeni.' }],
   extension: [
@@ -582,7 +583,8 @@ function runScenario(level, bookingId, withOwner) {
   const g = D0.Guests.filter(function (x) { return x.guest_id === b.guest_id; })[0] || {};
   const c = level === 'random' ? genRandomCase_() : SIM[level][Math.floor(Math.random() * SIM[level].length)];
   const lang = c.rl || (g.writes_in === 'sq' ? 'sq' : 'en');
-  const msg = c[lang];
+  let msg = c[lang];
+  if (c.dates) { const sh7 = function (d) { return new Date(new Date(String(d).slice(0, 10) + 'T00:00:00Z').getTime() + 7 * 864e5).toISOString().slice(0, 10); }; msg = msg.replace('{ci}', String(b.check_in).slice(0, 10)).replace('{co}', String(b.check_out).slice(0, 10)).replace('{wi}', sh7(b.check_in)).replace('{wo}', sh7(b.check_out)); }
   const safe = function (txt) { return guardGuestText_(txt, lang, b.booking_id, c.ptype); };
   locked_(function () { log_(b.booking_id, g.name || 'Guest', 'Emma', msg, 'AI', { lang: lang }); });
   const steps = [];
@@ -603,7 +605,7 @@ function runScenario(level, bookingId, withOwner) {
       });
       locked_(function () { log_(b.booking_id, 'System', '', 'New issue ' + iid + ' (' + (c.urg || 'urgent') + ', ' + (c.cat || 'other') + ') opened. Handled by Daniel.', 'system'); });
     }
-    if (c.kind === 'issue' || (c.kind === 'money' && (level === 'refund' || c.both))) {
+    if ((c.kind === 'issue' || (c.kind === 'money' && (level === 'refund' || c.both))) && !(c.kind === 'money' && (c.proposer || 'Emma') === 'Daniel')) {
       const d = agentReply_('Daniel', msg, b.booking_id, 'The guest reported this issue. Give the guest safe self-fix steps and say what happens next. ' + (c.kind === 'issue' && c.instr ? c.instr + ' ' : '') + 'Guest says:');
       usd += d.usd || 0; const dt = safe(d.text); if (dt !== d.text) problems.push('a money promise was blocked');
       locked_(function () { log_(b.booking_id, 'Daniel', g.name, dt, 'AI', cost(d)); });

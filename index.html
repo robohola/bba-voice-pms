@@ -131,7 +131,7 @@ if (!(window.google && google.script && google.script.run)) {
 <script>
 {
 let D = null, view = 'Owner', emp = 'Alice', sel = '', propSel = '', guestSel = '', resFilter = '', resSearch = '';
-const VIEWS = ['Decisions', 'Reports', 'Playbooks', 'Logic', 'Owner', 'Chats', 'Calendar', 'Reservations', 'Properties', 'Guests', 'Simulate'];
+const VIEWS = ['Decisions', 'Notifications', 'Reports', 'Playbooks', 'Logic', 'Owner', 'Chats', 'Calendar', 'Reservations', 'Properties', 'Guests', 'Simulate'];
 const EMPS = ['Emma', 'Daniel', 'Alice', 'Ben', 'Nora'];
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -159,10 +159,28 @@ function call(fn, ...args) {
     .withFailureHandler(e => toast(e.message || String(e), true))[fn](...args);
 }
 
+/* Notifications: everything that happens is listed here, never spoken. */
+const seenAt = () => { try { return localStorage.getItem('bba_seen') || ''; } catch (x) { return ''; } };
+function events() {
+  const E = [], G = n => { const b = booking(n); return b ? label(b) : n; };
+  (D.Chats || []).forEach(m => {
+    if (m.mode === 'system') E.push({ t: m.time, k: /closed/i.test(m.text) ? 'Closed' : /reopened/i.test(m.text) ? 'Reopened' : /decision/i.test(m.text) ? 'Decision' : /conflict|escalat/i.test(m.text) ? 'Conflict' : 'System', x: m.text, b: m.booking_id });
+    else if (EMPS.indexOf(m.sender) < 0 && m.sender !== 'Owner' && m.sender !== 'System' && EMPS.indexOf(m.recipient) >= 0) E.push({ t: m.time, k: 'Guest replied', x: m.sender + ': ' + String(m.text).slice(0, 160), b: m.booking_id });
+  });
+  (D.ReviewFlags || []).forEach(f => E.push({ t: f.time, k: 'Review flag', x: f.kind + ': ' + f.what_wrong, b: f.booking_id }));
+  return E.sort((a, b) => String(b.t).localeCompare(String(a.t))).slice(0, 80);
+}
+const unreadN = () => { const s0 = seenAt(); return (D.Chats ? events() : []).filter(e => String(e.t) > s0).length; };
+function notifications() {
+  const E = events(), s0 = seenAt();
+  return `<h2>Notifications</h2><p class="sample">Guest replies, decisions, closures, reopened cases, conflicts and review flags. Nothing here is spoken. <button class="b" id="markread">Mark all read</button></p>
+  ${E.map(e => `<div class="card" style="${String(e.t) > s0 ? 'border-color:#1565c0' : ''}"><span class="tag">${esc(e.k)}</span><span class="note">${esc(e.t)}</span> ${esc(G2(e.b))}<br>${esc(e.x)}${e.b ? ` <button class="b" data-open="${esc(e.b)}">Open guest chat</button>` : ''}</div>`).join('') || '<p class="note">Nothing yet.</p>'}`;
+}
+const G2 = id => { const b = booking(id); return b ? '· ' + label(b) : ''; };
 function nav() {
   const n = { Alice: waiting().length, Nora: D.Lessons.filter(l => l.status === 'proposed').length };
   const nd = decisionCount();
-  $('nav').innerHTML = VIEWS.map(v => `<button data-v="${v}" class="${v === view ? 'on' : ''}">${v}${v === 'Decisions' && nd ? '<span class="nbdg">' + nd + '</span>' : ''}</button>`).join('');
+  $('nav').innerHTML = VIEWS.map(v => `<button data-v="${v}" class="${v === view ? 'on' : ''}">${v}${v === 'Decisions' && nd ? '<span class="nbdg">' + nd + '</span>' : ''}${v === 'Notifications' && unreadN() ? '<span class="nbdg">' + unreadN() + '</span>' : ''}</button>`).join('');
   document.title = (nd ? '(' + nd + ') ' : '') + 'Berat PMS';
   window.__n = n;
   $('ban').style.display = paused() ? 'block' : 'none';
@@ -454,6 +472,7 @@ const V = {
     return `<h2>Nora · Observer</h2><div class="card"><h3>Workflow report (from the Sheet)</h3><ul><li>${openIssues().length} issues open, ${waiting().length} decisions waiting, ${personChats().length} chats held by a person.</li><li>Ask Nora by voice or text: "Nora, how smooth was today?"</li></ul></div>
     <h2 style="margin-top:18px">Lessons and instructions</h2><div class="grid">${D.Lessons.map(l => `<div class="card"><span class="tag">${esc(l.agent)}</span><span class="tag">${esc(l.status)}</span><br><b>${esc(l.rule)}</b><br><span class="note">${esc(l.evidence)}</span>${l.status === 'proposed' ? `<div class="btns"><button class="b go" data-l="approved" data-id="${esc(l.lesson_id)}">Approve</button><button class="b" data-l="rejected" data-id="${esc(l.lesson_id)}">Reject</button></div>` : ''}</div>`).join('')}</div>`;
   },
+  Notifications: notifications,
   Reports: reports,
   Playbooks: playbooks,
   Logic: logic,
@@ -473,7 +492,7 @@ function render() {
 }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-v],[data-e],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],[data-askc],#seed,#eod,#insadd,#eodrep,#fupb,#nrev,[data-fl],[data-cj],[data-cc]'); if (!t) return;
+  const t = e.target.closest('[data-v],[data-e],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],[data-askc],#seed,#eod,#insadd,#eodrep,#fupb,#nrev,#markread,[data-fl],[data-cj],[data-cc]'); if (!t) return;
   const ds = t.dataset;
   if (ds.v) { view = ds.v; render(); }
   else if (ds.e) { const w = $('wrap'), shut = w.classList.contains('col'); if (!shut && emp === ds.e) { w.classList.add('col'); $('dvb').textContent = '◀'; } else { w.classList.remove('col'); $('dvb').textContent = '▶'; } try { localStorage.setItem('bba_col', w.classList.contains('col') ? '1' : '0'); } catch (x) {} emp = ds.e; picked = ds.e; render(); }
@@ -491,6 +510,7 @@ document.addEventListener('click', e => {
   else if (ds.askc) { askInChat(ds.askc); }
   else if (t.id === 'seed') { toast('Adding demo data…'); call('seedMore'); }
   else if (t.id === 'eodrep') { toast('Nora is counting…'); google.script.run.withSuccessHandler(r => { D = r.data; render(); const el = $('eodout'); if (el) { el.style.display = 'block'; el.innerHTML = '<b>' + esc(r.report) + '</b><br>' + (r.stuck.length ? 'Stuck or waiting (Alice):<br>' + r.stuck.map(x => esc(x)).join('<br>') : 'No stuck cases.'); } }).withFailureHandler(er => toast(er.message, true)).endOfDay(false); }
+  else if (t.id === 'markread') { const E = events(); try { localStorage.setItem('bba_seen', E.length ? String(E[0].t) : ''); } catch (x) {} render(); }
   else if (t.id === 'nrev') { toast('Nora is reviewing…'); google.script.run.withSuccessHandler(r => { D = r.data; render(); toast('Reviewed ' + r.reviewed + ' chats, reopened ' + r.reopened.length + ' cases, ' + r.flagged.length + ' new flags.' + (r.aiError ? ' (' + r.aiError + ')' : '')); }).withFailureHandler(er => toast(er.message, true)).reviewCases(true, 3); }
   else if (t.dataset.fl) { google.script.run.withSuccessHandler(r => { D = r; render(); toast('Done.'); }).withFailureHandler(er => toast(er.message, true)).flagAction(t.dataset.id, t.dataset.fl); }
   else if (t.dataset.cj) { google.script.run.withSuccessHandler(r => { D = r; render(); toast('Fix marked done. The case now waits for the guest.'); }).withFailureHandler(er => toast(er.message, true)).completeJob(t.dataset.cj); }
@@ -773,7 +793,7 @@ function pollReplies() {
     const old = seenChats; seenChats = r.Chats.length; if (old === null) { D = r; return; }
     const fresh = r.Chats.slice(old).filter(m => EMPS.indexOf(m.recipient) >= 0 && EMPS.indexOf(m.sender) < 0 && m.sender !== 'Owner');
     D = r; if (fresh.length) render();
-    if (fresh.length) { const m = fresh[fresh.length - 1], msg = m.sender + ' replied to ' + m.recipient + ': ' + String(m.text).slice(0, 140); toast(msg); if ($('vo').checked && !speaking) speak(m.sender + ' has replied. It is in the chat.', m.recipient); }
+    if (fresh.length) { const m = fresh[fresh.length - 1], msg = m.sender + ' replied to ' + m.recipient + ': ' + String(m.text).slice(0, 140); toast(msg); }
   }).withFailureHandler(() => {}).getAll();
 }
 setInterval(pollReplies, 60000);
