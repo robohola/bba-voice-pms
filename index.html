@@ -18,17 +18,19 @@ header #emps{margin:0;justify-content:flex-end;flex-wrap:nowrap}
 header #emps button{background:transparent;color:#fff;border-color:#fff;min-height:34px}
 header #emps button.on{background:#fff;color:var(--blue)}
 header #emps::before{content:'Employees:';align-self:center;font-size:13px;margin-right:4px;opacity:.85}
-nav{display:flex;gap:6px;overflow-x:auto}
+nav{display:flex;gap:14px;overflow-x:auto}
+nav .grp{flex:none;border-left:2px solid rgba(255,255,255,.4);padding-left:8px}nav .grp:first-child{border-left:0;padding-left:0}
+nav .gl{display:block;font:700 11px Arial;letter-spacing:.06em;text-transform:uppercase;opacity:.8;margin-bottom:2px}nav .gb{display:flex;gap:6px}
 nav button{flex:none;min-height:38px;padding:0 13px;border:1px solid rgba(255,255,255,.35);border-radius:8px;background:transparent;color:#fff;font:600 14px Arial;cursor:pointer}
 nav button.on{background:#fff;color:var(--blue)}
 nav button .n{background:var(--acc);color:#fff;border-radius:999px;padding:0 7px;margin-left:6px;font-size:12px}
 main{padding:16px 0;min-width:0}
 #wrap{display:grid;grid-template-columns:minmax(0,1fr) 10px var(--sw,42vw);gap:10px;max-width:2200px;margin:0 auto;padding:0 14px}
 #wrap.col{grid-template-columns:minmax(0,1fr) 28px 0}#wrap.col #side{display:none}
-#dv{cursor:col-resize;background:var(--line);border-radius:6px;position:sticky;top:104px;align-self:start;height:calc(100vh - 240px);margin-top:16px;display:flex;align-items:flex-start;justify-content:center;touch-action:none}
+#dv{cursor:col-resize;background:var(--line);border-radius:6px;position:sticky;top:132px;align-self:start;height:calc(100vh - 240px);margin-top:16px;display:flex;align-items:flex-start;justify-content:center;touch-action:none}
 #dvb{min-height:28px;width:28px;margin-top:6px;border:1px solid var(--blue);background:#fff;color:var(--blue);border-radius:6px;font-weight:700;cursor:pointer;padding:0}
 #wrap.col #dv{width:28px}
-#side{position:sticky;top:104px;align-self:start;max-height:calc(100vh - 240px);overflow-y:auto;background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin-top:16px;font-size:15px;line-height:1.5}
+#side{position:sticky;top:132px;align-self:start;max-height:calc(100vh - 240px);overflow-y:auto;background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin-top:16px;font-size:15px;line-height:1.5}
 #side h2{font-size:18px}
 #side .split{grid-template-columns:1fr}
 #side .chat{max-height:none;min-height:200px;font-size:15px}
@@ -131,7 +133,8 @@ if (!(window.google && google.script && google.script.run)) {
 <script>
 {
 let D = null, view = 'Owner', emp = 'Alice', sel = '', propSel = '', guestSel = '', resFilter = '', resSearch = '';
-const VIEWS = ['Decisions', 'Notifications', 'Reports', 'Playbooks', 'Brains', 'Logic', 'Owner', 'Chats', 'Calendar', 'Reservations', 'Properties', 'Guests', 'Simulate'];
+const NAVG = [['Operations', ['Owner', 'Decisions', 'Notifications', 'Chats', 'Calendar', 'Reservations', 'Guests', 'Properties']], ['Agents', ['Reports']], ['Background', ['Playbooks', 'Brains', 'Logic']], ['Simulation', ['Simulate']]];
+const VIEWS = [].concat(...NAVG.map(g => g[1])), VLABEL = { Owner: 'Overview' };
 const EMPS = ['Emma', 'Daniel', 'Alice', 'Ben', 'Nora'];
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -180,7 +183,7 @@ const G2 = id => { const b = booking(id); return b ? '· ' + label(b) : ''; };
 function nav() {
   const n = { Alice: waiting().length, Nora: D.Lessons.filter(l => l.status === 'proposed').length };
   const nd = decisionCount();
-  $('nav').innerHTML = VIEWS.map(v => `<button data-v="${v}" class="${v === view ? 'on' : ''}">${v}${v === 'Decisions' && nd ? '<span class="nbdg">' + nd + '</span>' : ''}${v === 'Notifications' && unreadN() ? '<span class="nbdg">' + unreadN() + '</span>' : ''}</button>`).join('');
+  $('nav').innerHTML = NAVG.map(g => `<div class="grp"><span class="gl">${g[0]}</span><div class="gb">` + g[1].map(v => `<button data-v="${v}" class="${v === view ? 'on' : ''}">${VLABEL[v] || v}${v === 'Decisions' && nd ? '<span class="nbdg">' + nd + '</span>' : ''}${v === 'Notifications' && unreadN() ? '<span class="nbdg">' + unreadN() + '</span>' : ''}</button>`).join('') + '</div></div>').join('');
   document.title = (nd ? '(' + nd + ') ' : '') + 'Berat PMS';
   window.__n = n;
   $('ban').style.display = paused() ? 'block' : 'none';
@@ -245,16 +248,33 @@ const dname = s => s === 'Owner' ? 'Robo' : s;
 function kindOf(m, prevStaffToGuest) {
   if (m.mode === 'system') return { cls: 'sys', who: 'Event', tag: '' };
   const fromStaff = STAFF.indexOf(m.sender) >= 0, fromOwner = m.sender === 'Owner';
-  if (!fromStaff && !fromOwner) return { cls: 'g', who: m.sender, tag: prevStaffToGuest ? 'Guest reply' : 'Guest request' };
+  if (!fromStaff && !fromOwner) return { cls: 'g', who: m.sender, tag: (prevStaffToGuest ? 'guest reply' : 'guest request') + ' to ' + (m.recipient || 'Emma') };
   if (fromOwner && STAFF.indexOf(m.recipient) >= 0) return { cls: 'int', who: 'Robo', tag: 'instruction to ' + m.recipient + ' (private)' };
   if (fromStaff && m.recipient === 'Owner') return { cls: 'int a-' + m.sender, who: m.sender, tag: 'to Robo (private)', col: m.sender };
-  if (fromOwner) return { cls: 'me', who: 'Robo', tag: 'to guest' };
-  return { cls: 'a', who: m.sender, tag: 'to guest' + (m.mode === 'person' ? ' · typed by Robo' : ''), col: m.sender };
+  if (fromOwner) return { cls: 'me', who: 'Robo', tag: 'Robo to guest' };
+  return { cls: 'a', who: m.sender, tag: 'employee to guest' + (m.mode === 'person' ? ' · typed by Robo' : ''), col: m.sender };
 }
 function defaultAs(bid) {
   const ms = D.Chats.filter(m => m.booking_id === bid && ['Emma', 'Daniel'].indexOf(m.sender) >= 0 && m.recipient !== 'Owner');
   return ms.length ? ms[ms.length - 1].sender : 'Emma';
 }
+
+/* Who is expected to act next on a guest chat */
+function waitingOn(bid) {
+  const b = booking(bid); if (!b) return { who: '', why: '', c: '#777' };
+  if (paused()) return { who: 'Nobody', why: 'All agents are paused', c: '#777' };
+  if (b.chat_mode === 'person') return { who: 'Robo', why: 'You hold this chat, agents only draft', c: '#0b3d91' };
+  const ap = D.Approvals.find(a => a.booking_id === bid && a.status === 'waiting');
+  if (ap) return { who: 'Robo', why: 'decision needed: ' + ap.type + ' EUR ' + ap.amount_eur, c: '#c62828' };
+  const iss = D.Issues.find(i => i.booking_id === bid && i.status !== 'closed');
+  const ms = D.Chats.filter(m => m.booking_id === bid && m.mode !== 'system' && !(m.sender === 'Owner' && STAFF.indexOf(m.recipient) >= 0) && m.recipient !== 'Owner');
+  const last = ms[ms.length - 1], who = iss && /repair|plumb|electr|clean|wifi|lock|appliance|maintenance|safety/i.test(String(iss.category) + ' ' + String(iss.summary)) ? 'Daniel' : defaultAs(bid);
+  if (iss && iss.status === 'scheduled') return { who: 'Daniel', why: 'approved fix is scheduled, not done yet (' + iss.issue_id + ')', c: '#1565c0' };
+  if (last && STAFF.indexOf(last.sender) < 0 && last.sender !== 'Owner') return { who, why: 'guest wrote last, ' + who + ' will answer', c: '#e65100' };
+  if (iss) return { who: 'Guest', why: 'asked the guest, case ' + iss.issue_id + ' stays open until they confirm', c: '#2e7d32' };
+  return { who: 'Nobody', why: 'nothing open', c: '#777' };
+}
+const waitTag = bid => { const w = waitingOn(bid); return `<span class="tag" style="background:${w.c};color:#fff;border-color:${w.c}">Waiting on: ${esc(w.who)}</span>`; };
 function thread(bid) {
   const b = booking(bid); if (!b) return '<p class="note">Choose a chat.</p>';
   let prevStaff = false;
@@ -266,7 +286,7 @@ function thread(bid) {
   }).join('') || '<p class="note">No messages yet.</p>';
   const p = b.chat_mode === 'person', def = defaultAs(bid);
   const opt = (arr, d) => arr.map(a => `<option value="${a === 'Robo' ? 'Owner' : a}"${a === d ? ' selected' : ''}>${a}</option>`).join('');
-  return `<h3>${esc(label(b))}</h3><div class="note">${esc(b.channel)} · ${esc(b.rate_plan)} · ${esc(d10(b.check_in))} to ${esc(d10(b.check_out))} · EUR ${esc(b.total_eur)} · ${esc(b.payment)} · one chat for everything about this guest</div>
+  const wo = waitingOn(bid); return `<h3>${esc(label(b))} ${waitTag(bid)}</h3><div class="note" style="margin:2px 0 4px"><b>Next to act: ${esc(wo.who)}</b> · ${esc(wo.why)}. Message tags show sender, type and who it was written to.</div><div class="note">${esc(b.channel)} · ${esc(b.rate_plan)} · ${esc(d10(b.check_in))} to ${esc(d10(b.check_out))} · EUR ${esc(b.total_eur)} · ${esc(b.payment)} · one chat for everything about this guest</div>
   <div class="chat" id="chatbox">${ms}</div>
   <textarea id="reply" rows="2" placeholder="Write here. Send it to the guest yourself, or ask an employee to do it." style="width:100%;margin-top:6px"></textarea>
   <div class="btns"><label class="note">Send to guest as <select id="asw">${opt(['Emma', 'Daniel', 'Alice', 'Robo'], def)}</select></label><button class="b go" data-send="${esc(bid)}">Send to guest</button>
@@ -278,11 +298,7 @@ function thread(bid) {
 function chatList() {
   const bs = D.Bookings.filter(b => D.Chats.some(m => m.booking_id === b.booking_id));
   if (!sel || !bs.some(b => b.booking_id === sel)) sel = (bs[0] || {}).booking_id || '';
-  const chip = b => {
-    const ms = D.Chats.filter(m => m.booking_id === b.booking_id && m.mode !== 'system' && !(m.sender === 'Owner' && STAFF.indexOf(m.recipient) >= 0) && m.recipient !== 'Owner');
-    const last = ms[ms.length - 1]; if (!last) return '';
-    return STAFF.indexOf(last.sender) < 0 && last.sender !== 'Owner' ? '<span class="tag" style="background:#e65100;color:#fff">reply needed</span>' : '<span class="tag">waiting for guest</span>';
-  };
+  const chip = b => waitTag(b.booking_id);
   return `<div class="split"><div>${bs.map(b => `<div class="item ${b.booking_id === sel ? 'on' : ''}" data-c="${esc(b.booking_id)}"><b>${esc(guest(b.guest_id).name)}</b> <span class="tag">${esc(guest(b.guest_id).writes_in || '')}</span> ${chip(b)}<br><span class="note">${esc(where(b.unit_id))}${b.chat_mode === 'person' ? ' · person' : ''}</span></div>`).join('')}</div><div class="card">${thread(sel)}</div></div>`;
 }
 
