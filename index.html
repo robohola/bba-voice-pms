@@ -18,7 +18,8 @@ header #emps{margin:0;justify-content:flex-end;flex-wrap:nowrap}
 header #emps button{background:transparent;color:#fff;border-color:#fff;min-height:34px}
 header #emps button.on{background:#fff;color:var(--blue)}
 header #emps::before{content:'Employees:';align-self:center;font-size:13px;margin-right:4px;opacity:.85}
-nav{display:flex;gap:14px;overflow-x:auto}
+nav{display:block}
+nav .gtop,nav .gsub{display:flex;gap:6px;overflow-x:auto;margin-bottom:4px}nav .gsub{background:rgba(255,255,255,.14);border-radius:8px;padding:4px}nav .gsub button{min-height:32px;font-size:13px}nav .gtop button{min-height:36px}
 nav .grp{flex:none;border-left:2px solid rgba(255,255,255,.4);padding-left:8px}nav .grp:first-child{border-left:0;padding-left:0}
 nav .gl{display:block;font:700 11px Arial;letter-spacing:.06em;text-transform:uppercase;opacity:.8;margin-bottom:2px}nav .gb{display:flex;gap:6px}
 nav button{flex:none;min-height:38px;padding:0 13px;border:1px solid rgba(255,255,255,.35);border-radius:8px;background:transparent;color:#fff;font:600 14px Arial;cursor:pointer}
@@ -27,10 +28,10 @@ nav button .n{background:var(--acc);color:#fff;border-radius:999px;padding:0 7px
 main{padding:16px 0;min-width:0}
 #wrap{display:grid;grid-template-columns:minmax(0,1fr) 10px var(--sw,42vw);gap:10px;max-width:2200px;margin:0 auto;padding:0 14px}
 #wrap.col{grid-template-columns:minmax(0,1fr) 28px 0}#wrap.col #side{display:none}
-#dv{cursor:col-resize;background:var(--line);border-radius:6px;position:sticky;top:132px;align-self:start;height:calc(100vh - 240px);margin-top:16px;display:flex;align-items:flex-start;justify-content:center;touch-action:none}
+#dv{cursor:col-resize;background:var(--line);border-radius:6px;position:sticky;top:156px;align-self:start;height:calc(100vh - 240px);margin-top:16px;display:flex;align-items:flex-start;justify-content:center;touch-action:none}
 #dvb{min-height:28px;width:28px;margin-top:6px;border:1px solid var(--blue);background:#fff;color:var(--blue);border-radius:6px;font-weight:700;cursor:pointer;padding:0}
 #wrap.col #dv{width:28px}
-#side{position:sticky;top:132px;align-self:start;max-height:calc(100vh - 240px);overflow-y:auto;background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin-top:16px;font-size:15px;line-height:1.5}
+#side{position:sticky;top:156px;align-self:start;max-height:calc(100vh - 240px);overflow-y:auto;background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin-top:16px;font-size:15px;line-height:1.5}
 #side h2{font-size:18px}
 #side .split{grid-template-columns:1fr}
 #side .chat{max-height:none;min-height:200px;font-size:15px}
@@ -133,8 +134,9 @@ if (!(window.google && google.script && google.script.run)) {
 <script>
 {
 let D = null, view = 'Owner', emp = 'Alice', sel = '', propSel = '', guestSel = '', resFilter = '', resSearch = '';
-const NAVG = [['Operations', ['Owner', 'Decisions', 'Notifications', 'Chats', 'Calendar', 'Reservations', 'Guests', 'Properties']], ['Agents', ['Reports']], ['Background', ['Playbooks', 'Brains', 'Logic']], ['Simulation', ['Simulate']]];
-const VIEWS = [].concat(...NAVG.map(g => g[1])), VLABEL = { Owner: 'Overview' };
+const NAVG = [['Today', ['Owner', 'Decisions', 'Notifications']], ['Guests and stays', ['Chats', 'Reservations', 'Calendar', 'Guests', 'Properties']], ['Team', ['Reports', 'Brains']], ['Background', ['Playbooks', 'Logic']], ['Simulation', ['Simulate']]];
+const VIEWS = [].concat(...NAVG.map(g => g[1])), VLABEL = { Owner: 'Overview', Reports: 'Cases and reviews' }, lastIn = {};
+const groupOf = v => (NAVG.find(g => g[1].indexOf(v) >= 0) || NAVG[0])[0];
 const EMPS = ['Emma', 'Daniel', 'Alice', 'Ben', 'Nora'];
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -183,7 +185,8 @@ const G2 = id => { const b = booking(id); return b ? '· ' + label(b) : ''; };
 function nav() {
   const n = { Alice: waiting().length, Nora: D.Lessons.filter(l => l.status === 'proposed').length };
   const nd = decisionCount();
-  $('nav').innerHTML = NAVG.map(g => `<div class="grp"><span class="gl">${g[0]}</span><div class="gb">` + g[1].map(v => `<button data-v="${v}" class="${v === view ? 'on' : ''}">${VLABEL[v] || v}${v === 'Decisions' && nd ? '<span class="nbdg">' + nd + '</span>' : ''}${v === 'Notifications' && unreadN() ? '<span class="nbdg">' + unreadN() + '</span>' : ''}</button>`).join('') + '</div></div>').join('');
+  const cur = groupOf(view), cnt = { Today: nd + unreadN(), 'Guests and stays': 0, Team: 0, Background: 0, Simulation: 0 };
+  $('nav').innerHTML = '<div class="gtop">' + NAVG.map(g => `<button data-grp="${g[0]}" class="${g[0] === cur ? 'on' : ''}">${g[0]} ${g[0] === cur ? '▾' : '▸'}${cnt[g[0]] ? '<span class="nbdg">' + cnt[g[0]] + '</span>' : ''}</button>`).join('') + '</div><div class="gsub">' + (NAVG.find(g => g[0] === cur)[1]).map(v => `<button data-v="${v}" class="${v === view ? 'on' : ''}">${VLABEL[v] || v}${v === 'Decisions' && nd ? '<span class="nbdg">' + nd + '</span>' : ''}${v === 'Notifications' && unreadN() ? '<span class="nbdg">' + unreadN() + '</span>' : ''}</button>`).join('') + '</div>';
   document.title = (nd ? '(' + nd + ') ' : '') + 'Berat PMS';
   window.__n = n;
   $('ban').style.display = paused() ? 'block' : 'none';
@@ -468,6 +471,7 @@ function playbooks() {
 function simulate() {
   const cost = D.Costs.reduce((s, c) => s + Number(c.usd || 0), 0), calls = D.Costs.reduce((s, c) => s + Number(c.calls || 0), 0);
   return `<h2>Simulation</h2><p class="sample">Simulated date ${esc(today())}. Each run uses an in-house stay. Guests write in English or Albanian. Nothing goes to real people.</p>
+  <div class="card" style="margin-bottom:14px;border-left:6px solid #777"><h3 style="margin:0">Rob (simulated owner) · plays Robo in tests only</h3><p class="note" style="margin:2px 0 6px"><b>What it does:</b> decides the approvals marked [sim] by following your last real decision of the same type, otherwise simple rules. It never touches real approvals or real guests, and your decisions always override it.</p><p style="margin:0"><b>Working on now:</b> ${esc(D.Approvals.filter(a => a.status === 'waiting' && /^\[sim\]/.test(a.reason || '')).length)} simulated approval(s) waiting for its decision.</p></div>
   <div class="card" style="margin-bottom:14px"><h3>Learning run</h3>Plays several random cases in a row, then Nora proposes one lesson for you to approve on the Decisions page. Costs 2 to 3 AI calls per case (cents in total).<div class="btns"><button class="b go" data-batch="3">Run 3 cases</button><button class="b" data-batch="5">Run 5 cases</button><label style="font-size:13px"><input type="checkbox" id="auto" ${localStorage.getItem('bba_auto') === '1' ? 'checked' : ''}> Keep learning automatically every 30 minutes while this page is open</label></div>
   <div class="note">Cases run today: ${esc(D.simRuns || 0)} of ${esc(S('sim_daily_runs') || 8)} allowed per day.</div></div>
   <div class="grid">${Object.keys(SIMS).map(k => `<div class="card"><h3>${esc(SIMS[k][0])}</h3>${esc(SIMS[k][1])}<div class="btns"><button class="b go" data-run="${k}">Run (${SIMS[k][2]} AI call${SIMS[k][2] > 1 ? 's' : ''})</button></div></div>`).join('')}</div>
@@ -519,15 +523,16 @@ function render() {
   $('main').innerHTML = fbBox() + (S('data_mode') === 'SAMPLE' ? '<p class="sample">Simulated data. Simulated date: ' + esc(today()) + '.</p>' : '') + V[view]();
   const n = window.__n || {};
   $('emps').innerHTML = EMPS.map(v => `<button data-e="${v}" class="${v === emp && !$('wrap').classList.contains('col') ? 'on' : ''}">${v}${n[v] ? `<span class="n">${n[v]}</span>` : ''}</button>`).join('');
-  $('side').innerHTML = todoCard(emp) + V[emp]();
+  $('side').innerHTML = roleCard(emp) + todoCard(emp) + V[emp]();
   document.querySelectorAll('.chat').forEach(c => { c.scrollTop = c.scrollHeight; });
   window.scrollTo(0, y);
 }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-v],[data-e],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],[data-askc],#seed,#eod,#insadd,#eodrep,#fupb,#nrev,#markread,#bcur,#bmig,#bnew,#fbsave,#fbcancel,[data-bag],[data-bsave],[data-bret],[data-bsh],[data-fb],[data-fl],[data-cj],[data-cc]'); if (!t) return;
+  const t = e.target.closest('[data-v],[data-grp],[data-e],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],[data-askc],#seed,#eod,#insadd,#eodrep,#fupb,#nrev,#markread,#bcur,#bmig,#bnew,#fbsave,#fbcancel,[data-bag],[data-bsave],[data-bret],[data-bsh],[data-fb],[data-fl],[data-cj],[data-cc]'); if (!t) return;
   const ds = t.dataset;
-  if (ds.v) { view = ds.v; render(); }
+  if (ds.grp) { view = lastIn[ds.grp] || NAVG.find(g => g[0] === ds.grp)[1][0]; render(); }
+  else if (ds.v) { view = ds.v; lastIn[groupOf(view)] = view; render(); }
   else if (ds.e) { const w = $('wrap'), shut = w.classList.contains('col'); if (!shut && emp === ds.e) { w.classList.add('col'); $('dvb').textContent = '◀'; } else { w.classList.remove('col'); $('dvb').textContent = '▶'; } try { localStorage.setItem('bba_col', w.classList.contains('col') ? '1' : '0'); } catch (x) {} emp = ds.e; picked = ds.e; render(); }
   else if (ds.c) { sel = ds.c; render(); }
   else if (ds.p) { propSel = ds.p; render(); }
@@ -813,6 +818,27 @@ $('stop').onclick = stopSpeech;
 document.addEventListener('keydown', e => { if (e.key === 'Escape') stopSpeech(); });
 $('txt').addEventListener('input', () => { if (speaking) stopSpeech(); });
 $('send').addEventListener('mousedown', () => { if (speaking) stopSpeech(); });
+
+const ROLES = {
+  Emma: ['Guest Host', 'Talks to guests before, during and after the stay in their language: quotes, booking questions, wrong dates, extensions, house info. Proposes refunds to Robo and never promises money herself.'],
+  Daniel: ['Operations Coordinator', 'Sorts problems and breakages by urgency, sends guests safety and self-fix steps, prepares contractor job sheets and cleaning. Books nothing that costs money until Robo approves it.'],
+  Alice: ['Chief of Staff and manager', 'Passes each request to the right employee when no name is said, keeps the team board, reports the day at 20:00 and tomorrow at 07:30, and watches stuck cases.'],
+  Ben: ['QA Evaluator', 'Scores simulation runs and checks answers against the playbooks, so weak spots show before real guests meet them.'],
+  Nora: ['Observer and Robo\'s assistant', 'Reviews every case, flags answers that were wrong or closed too early, proposes lessons, curates the brains and reports how the work was done.']
+};
+function nowTask(a) {
+  const gn = bid => { const b = booking(bid); return b ? label(b) : bid; };
+  if (a === 'Emma') { const on = D.Bookings.filter(b => D.Chats.some(m => m.booking_id === b.booking_id) && waitingOn(b.booking_id).who === 'Emma'); if (on.length) return 'Answering ' + on.length + ' guest(s): ' + on.slice(0, 3).map(b => gn(b.booking_id)).join('; '); const g = D.Bookings.filter(b => D.Chats.some(m => m.booking_id === b.booking_id) && waitingOn(b.booking_id).who === 'Guest'); return g.length ? 'Waiting for ' + g.length + ' guest(s) to reply: ' + g.slice(0, 3).map(b => gn(b.booking_id)).join('; ') : 'No guest needs an answer right now.'; }
+  if (a === 'Daniel') { const is = openIssues().sort((x, y) => ['emergency', 'urgent', 'routine'].indexOf(x.urgency) - ['emergency', 'urgent', 'routine'].indexOf(y.urgency)); return is.length ? 'Case ' + is[0].issue_id + ' (' + is[0].urgency + ', ' + is[0].status + '): ' + is[0].summary + (is.length > 1 ? ' · plus ' + (is.length - 1) + ' more open' : '') : 'No open problem.'; }
+  if (a === 'Alice') return waiting().length + ' decision(s) waiting for Robo, ' + openIssues().length + ' case(s) open across the team.';
+  if (a === 'Ben') { const sc = D.Scores || []; return sc.length ? 'Last check: ' + sc[sc.length - 1].check + ' (' + sc[sc.length - 1].result + ')' : 'No QA run yet.'; }
+  if (a === 'Nora') { const f = openFlags().length, l = D.Lessons.filter(x => x.status === 'proposed').length; return f + ' review flag(s) and ' + l + ' proposed lesson(s) waiting for Robo.'; }
+  return '';
+}
+function roleCard(a) {
+  const r = ROLES[a]; if (!r || !D) return '';
+  return `<div class="card" style="margin:0 0 10px;border-left:6px solid ${AGCOL[a] || '#999'}"><h3 style="margin:0">${esc(a)} · ${esc(r[0])}</h3><p class="note" style="margin:2px 0 6px"><b>What I do:</b> ${esc(r[1])}</p><p style="margin:0"><b>Working on now:</b> ${esc(nowTask(a))}</p></div>`;
+}
 function todoCard(agent) {
   if (!D) return '';
   const items = [];
