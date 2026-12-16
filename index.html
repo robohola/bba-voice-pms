@@ -63,7 +63,10 @@ td{border-bottom:1px solid var(--line);padding:6px;vertical-align:top}
 .bar{height:12px;background:var(--sim);border-radius:3px}.bar i{display:block;height:12px;background:var(--blue);border-radius:3px}
 .chat{display:grid;gap:6px;max-height:380px;overflow-y:auto;padding:4px}
 .msg{max-width:85%;padding:7px 10px;border-radius:12px;background:var(--sim);font-size:14px}
-.msg.me{justify-self:end;background:var(--ink);color:#fff}
+.msg.me{justify-self:end;background:#0b3d91;color:#fff}
+.msg.g{background:#e3f4e1;border-left:5px solid #2e9e44}
+.msg.a{background:#fff;border:1px solid var(--line)}
+.msg.int{background:#f3f3f3;border:1px dashed #888;font-style:italic;max-width:92%}
 .msg.sys{justify-self:center;background:var(--acc);color:#fff;font-size:12px;font-weight:700}
 .msg small{display:block;opacity:.7;font-weight:700}
 .split{display:grid;gap:14px;grid-template-columns:minmax(220px,300px) 1fr}
@@ -127,7 +130,7 @@ if (!(window.google && google.script && google.script.run)) {
 <script>
 {
 let D = null, view = 'Owner', emp = 'Arta', sel = '', propSel = '', guestSel = '', resFilter = '', resSearch = '';
-const VIEWS = ['Owner', 'Calendar', 'Reservations', 'Properties', 'Guests', 'Simulate'];
+const VIEWS = ['Owner', 'Chats', 'Calendar', 'Reservations', 'Properties', 'Guests', 'Simulate'];
 const EMPS = ['Elira', 'Dritan', 'Arta', 'Besi', 'Nora'];
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -173,24 +176,51 @@ function approvalCard(a) {
   <button class="b" data-a="rejected" data-id="${esc(a.approval_id)}">Reject</button></div></div>`;
 }
 
+const STAFF = ['Elira', 'Dritan', 'Arta', 'Besi', 'Nora'], AGCOL = { Elira: '#c2185b', Dritan: '#1565c0', Arta: '#6a1b9a', Besi: '#00838f', Nora: '#ef6c00' };
+const dname = s => s === 'Owner' ? 'Robo' : s;
+/* classify one chat row: who wrote it and what kind of message it is */
+function kindOf(m, prevStaffToGuest) {
+  if (m.mode === 'system') return { cls: 'sys', who: 'Event', tag: '' };
+  const fromStaff = STAFF.indexOf(m.sender) >= 0, fromOwner = m.sender === 'Owner';
+  if (!fromStaff && !fromOwner) return { cls: 'g', who: m.sender, tag: prevStaffToGuest ? 'Guest reply' : 'Guest request' };
+  if (fromOwner && STAFF.indexOf(m.recipient) >= 0) return { cls: 'int', who: 'Robo', tag: 'instruction to ' + m.recipient + ' (private)' };
+  if (fromStaff && m.recipient === 'Owner') return { cls: 'int a-' + m.sender, who: m.sender, tag: 'to Robo (private)', col: m.sender };
+  if (fromOwner) return { cls: 'me', who: 'Robo', tag: 'to guest' };
+  return { cls: 'a', who: m.sender, tag: 'to guest' + (m.mode === 'person' ? ' · typed by Robo' : ''), col: m.sender };
+}
+function defaultAs(bid) {
+  const ms = D.Chats.filter(m => m.booking_id === bid && ['Elira', 'Dritan'].indexOf(m.sender) >= 0 && m.recipient !== 'Owner');
+  return ms.length ? ms[ms.length - 1].sender : 'Elira';
+}
 function thread(bid) {
   const b = booking(bid); if (!b) return '<p class="note">Choose a chat.</p>';
+  let prevStaff = false;
   const ms = D.Chats.filter(m => m.booking_id === bid).map(m => {
-    const cls = m.mode === 'system' ? 'sys' : (m.sender === 'Owner' ? 'me' : '');
-    return `<div class="msg ${cls}"><small>${esc(m.sender)} · ${esc(String(m.time).slice(5))}</small>${esc(m.text)}</div>`;
+    const k = kindOf(m, prevStaff);
+    if (k.cls === 'g') prevStaff = false; else if (k.cls === 'a' || k.cls === 'me') prevStaff = true;
+    const text = m.mode === 'system' ? String(m.text).replace(/^Owner decision/, 'Robo decision') : m.text;
+    return `<div class="msg ${k.cls}"${k.col ? ` style="border-left:5px solid ${AGCOL[k.col] || '#999'}"` : ''}><small><b>${esc(k.who)}</b>${k.tag ? ' · ' + esc(k.tag) : ''} · ${esc(String(m.time).slice(5))}</small>${esc(text)}</div>`;
   }).join('') || '<p class="note">No messages yet.</p>';
-  const p = b.chat_mode === 'person';
-  return `<h3>${esc(label(b))}</h3><div class="note">${esc(b.channel)} · ${esc(b.rate_plan)} · ${esc(d10(b.check_in))} to ${esc(d10(b.check_out))} · EUR ${esc(b.total_eur)} · ${esc(b.payment)}</div>
-  <div class="chat">${ms}</div>
-  <div class="btns"><input id="reply" placeholder="Reply to the guest as a person" style="flex:1 1 200px"><button class="b" data-send="${esc(bid)}">Send as person</button>
-  ${p ? `<button class="b go" data-mode="AI" data-b="${esc(bid)}">Hand back to agents</button>` : `<button class="b go" data-mode="person" data-b="${esc(bid)}">Take over this chat</button>`}</div>
-  <div class="note">${p ? 'A person holds this chat; agents only draft.' : 'Agents are answering. Use the voice bar to ask Elira about this stay.'}</div>`;
+  const p = b.chat_mode === 'person', def = defaultAs(bid);
+  const opt = (arr, d) => arr.map(a => `<option value="${a === 'Robo' ? 'Owner' : a}"${a === d ? ' selected' : ''}>${a}</option>`).join('');
+  return `<h3>${esc(label(b))}</h3><div class="note">${esc(b.channel)} · ${esc(b.rate_plan)} · ${esc(d10(b.check_in))} to ${esc(d10(b.check_out))} · EUR ${esc(b.total_eur)} · ${esc(b.payment)} · one chat for everything about this guest</div>
+  <div class="chat" id="chatbox">${ms}</div>
+  <textarea id="reply" rows="2" placeholder="Write here. Send it to the guest yourself, or ask an employee to do it." style="width:100%;margin-top:6px"></textarea>
+  <div class="btns"><label class="note">Send to guest as <select id="asw">${opt(['Elira', 'Dritan', 'Arta', 'Robo'], def)}</select></label><button class="b go" data-send="${esc(bid)}">Send to guest</button>
+  <label class="note">or ask <select id="askw">${opt(['Elira', 'Dritan', 'Arta'], def)}</select> to do it</label><button class="b" data-askc="${esc(bid)}">Ask employee</button>
+  ${p ? `<button class="b" data-mode="AI" data-b="${esc(bid)}">Hand back to agents</button>` : `<button class="b" data-mode="person" data-b="${esc(bid)}">Take over chat</button>`}</div>
+  <div class="note">Default sender is the employee who last handled this guest (${esc(def)}), so the guest never sees "the owner asked". Choose Robo to write under your own name. ${p ? 'A person holds this chat; agents only draft.' : ''}</div>`;
 }
 
 function chatList() {
   const bs = D.Bookings.filter(b => D.Chats.some(m => m.booking_id === b.booking_id));
   if (!sel || !bs.some(b => b.booking_id === sel)) sel = (bs[0] || {}).booking_id || '';
-  return `<div class="split"><div>${bs.map(b => `<div class="item ${b.booking_id === sel ? 'on' : ''}" data-c="${esc(b.booking_id)}"><b>${esc(guest(b.guest_id).name)}</b> <span class="tag">${esc(guest(b.guest_id).writes_in || '')}</span><br><span class="note">${esc(where(b.unit_id))}${b.chat_mode === 'person' ? ' · person' : ''}</span></div>`).join('')}</div><div class="card">${thread(sel)}</div></div>`;
+  const chip = b => {
+    const ms = D.Chats.filter(m => m.booking_id === b.booking_id && m.mode !== 'system' && !(m.sender === 'Owner' && STAFF.indexOf(m.recipient) >= 0) && m.recipient !== 'Owner');
+    const last = ms[ms.length - 1]; if (!last) return '';
+    return STAFF.indexOf(last.sender) < 0 && last.sender !== 'Owner' ? '<span class="tag" style="background:#e65100;color:#fff">reply needed</span>' : '<span class="tag">waiting for guest</span>';
+  };
+  return `<div class="split"><div>${bs.map(b => `<div class="item ${b.booking_id === sel ? 'on' : ''}" data-c="${esc(b.booking_id)}"><b>${esc(guest(b.guest_id).name)}</b> <span class="tag">${esc(guest(b.guest_id).writes_in || '')}</span> ${chip(b)}<br><span class="note">${esc(where(b.unit_id))}${b.chat_mode === 'person' ? ' · person' : ''}</span></div>`).join('')}</div><div class="card">${thread(sel)}</div></div>`;
 }
 
 function calendar() {
@@ -294,7 +324,7 @@ const V = {
   Reservations: reservations,
   Properties: propPage,
   Guests: guestsView,
-  Elira() { return `<h2>Elira · Guest Host</h2>${chatList()}`; },
+  Elira() { return view === 'Chats' ? '<h2>Elira · Guest Host</h2><p class="note">The guest chats are open in the main area. They are the same chat for every employee.</p>' : `<h2>Elira · Guest Host</h2>${chatList()}`; },
   Dritan() {
     const col = (u, t) => `<div><h3>${t}</h3>${openIssues().filter(i => i.urgency === u).map(i => { const b = booking(i.booking_id); return `<div class="card" style="margin-bottom:8px"><span class="tag">${esc(i.status)}</span><b>${esc(i.category)}</b><br>${esc(i.summary)}<br><span class="note">${esc(b ? label(b) : '')}</span></div>`; }).join('') || '<p class="note">None.</p>'}</div>`;
     const jobs = D.Jobs.map(j => `<tr><td>${esc(j.job_id)}</td><td>${esc(j.type)}</td><td>${esc((D.Contractors.find(c => c.contractor_id === j.contractor_id) || {}).name || '')}</td><td>${esc(j.slot)}</td><td>${esc(j.est_cost_eur)}</td><td>${esc(j.status)}</td></tr>`).join('');
@@ -307,7 +337,8 @@ const V = {
     return `<h2>Nora · Observer</h2><div class="card"><h3>Workflow report (from the Sheet)</h3><ul><li>${openIssues().length} issues open, ${waiting().length} decisions waiting, ${personChats().length} chats held by a person.</li><li>Ask Nora by voice or text: "Nora, how smooth was today?"</li></ul></div>
     <h2 style="margin-top:18px">Lessons and instructions</h2><div class="grid">${D.Lessons.map(l => `<div class="card"><span class="tag">${esc(l.agent)}</span><span class="tag">${esc(l.status)}</span><br><b>${esc(l.rule)}</b><br><span class="note">${esc(l.evidence)}</span>${l.status === 'proposed' ? `<div class="btns"><button class="b go" data-l="approved" data-id="${esc(l.lesson_id)}">Approve</button><button class="b" data-l="rejected" data-id="${esc(l.lesson_id)}">Reject</button></div>` : ''}</div>`).join('')}</div>`;
   },
-  Simulate: simulate
+  Simulate: simulate,
+  Chats() { return `<h2>Guest chats</h2><p class="note">One chat per guest for everything: guest messages, employees, events and Robo.</p>${chatList()}`; }
 };
 
 function render() {
@@ -317,11 +348,12 @@ function render() {
   const n = window.__n || {};
   $('emps').innerHTML = EMPS.map(v => `<button data-e="${v}" class="${v === emp && !$('wrap').classList.contains('col') ? 'on' : ''}">${v}${n[v] ? `<span class="n">${n[v]}</span>` : ''}</button>`).join('');
   $('side').innerHTML = todoCard(emp) + V[emp]();
+  document.querySelectorAll('.chat').forEach(c => { c.scrollTop = c.scrollHeight; });
   window.scrollTo(0, y);
 }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-v],[data-e],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],#seed,#eod,#insadd'); if (!t) return;
+  const t = e.target.closest('[data-v],[data-e],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],[data-askc],#seed,#eod,#insadd'); if (!t) return;
   const ds = t.dataset;
   if (ds.v) { view = ds.v; render(); }
   else if (ds.e) { const w = $('wrap'), shut = w.classList.contains('col'); if (!shut && emp === ds.e) { w.classList.add('col'); $('dvb').textContent = '◀'; } else { w.classList.remove('col'); $('dvb').textContent = '▶'; } try { localStorage.setItem('bba_col', w.classList.contains('col') ? '1' : '0'); } catch (x) {} emp = ds.e; picked = ds.e; render(); }
@@ -333,7 +365,8 @@ document.addEventListener('click', e => {
   else if (ds.l) call('reviewLesson', ds.id, ds.l);
   else if (ds.run) { toast('Running… the agents are thinking'); call('runScenario', ds.run, emp === 'Elira' ? sel : ''); }
   else if (ds.day) call('setSimDate', addDay(today(), Number(ds.day)));
-  else if (ds.send) { const r = $('reply'); call('sendAsPerson', ds.send, r ? r.value : ''); }
+  else if (ds.send) { const r = $('reply'), a = $('asw'); call('sendAsPerson', ds.send, r ? r.value : '', a ? a.value : 'Owner'); }
+  else if (ds.askc) { askInChat(ds.askc); }
   else if (t.id === 'seed') { toast('Adding demo data…'); call('seedMore'); }
   else if (t.id === 'eod') { toast('Arta is writing…'); google.script.run.withSuccessHandler(r => { D = r.data; $('eodtxt') && ($('eodtxt').textContent = r.summary); speak(r.summary, 'Arta'); }).withFailureHandler(er => toast(er.message, true)).endOfDay(true); }
   else if (t.id === 'insadd') call('addInstruction', $('insag').value, $('instxt').value);
@@ -492,6 +525,12 @@ google.script.run.withSuccessHandler(r => { D = r; render(); })
   .withFailureHandler(e => { $('main').textContent = 'Could not load the Sheet: ' + (e.message || e); }).getAll();
 
 /* ---------- employee behaviour in code (no AI calls): stop talking, to-do list, guest-reply alerts ---------- */
+function askInChat(bid) {
+  const r = $('reply'), tx = r ? r.value.trim() : '', ag = $('askw') ? $('askw').value : 'Elira';
+  if (!tx || busy) return; busy = true; toast(ag + ' is on it…');
+  google.script.run.withSuccessHandler(x => { busy = false; D = x.data; lastAgent = x.agent; lastAt = Date.now(); render(); if ($('vo').checked) speak(x.reply, x.agent); })
+    .withFailureHandler(e => { busy = false; toast(e.message || String(e), true); }).askAgent(ag, tx, bid);
+}
 function stopSpeech() {
   try { speechSynthesis.cancel(); } catch (x) {}
   if (curAudio) { try { curAudio.pause(); } catch (x) {} }
@@ -509,14 +548,14 @@ function todoCard(agent) {
   const gname = bid => { const b = D.Bookings.find(x => x.booking_id === bid) || {}, g = D.Guests.find(x => x.guest_id === b.guest_id) || {}; return g.name || bid; };
   const lastBy = {};
   D.Chats.forEach(m => { if (m.booking_id) lastBy[m.booking_id] = m; });
-  Object.keys(lastBy).forEach(k => { const m = lastBy[k]; if (m.recipient === 'Guest' && m.sender === agent) items.push('Waiting for ' + gname(k) + ' to reply to my message.'); });
+  Object.keys(lastBy).forEach(k => { const m = lastBy[k]; if (m.recipient !== 'Owner' && STAFF.indexOf(m.recipient) < 0 && m.sender === agent) items.push('Waiting for ' + gname(k) + ' to reply to my message.'); });
   const appr = D.Approvals.filter(a => a.status === 'waiting' && (agent === 'Arta' || a.proposed_by === agent));
   appr.forEach(a => items.push('Waiting for your decision: ' + a.approval_id + ' ' + a.type + ' EUR ' + a.amount_eur + '.'));
   if (agent === 'Dritan' || agent === 'Arta') {
     D.Issues.filter(i => i.status !== 'closed').forEach(i => items.push('Open issue ' + i.issue_id + ' (' + i.urgency + '): ' + i.summary));
     D.Jobs.filter(j => j.status !== 'done').forEach(j => items.push('Job ' + j.job_id + ' ' + j.type + ' ' + j.slot + ' (' + j.status + ')'));
   }
-  if (agent === 'Arta') { const aw = Object.keys(lastBy).filter(k => lastBy[k].recipient === 'Guest').length; if (aw) items.push(aw + ' guest follow-up(s) waiting for a reply.'); }
+  if (agent === 'Arta') { const aw = Object.keys(lastBy).filter(k => lastBy[k].recipient !== 'Owner' && STAFF.indexOf(lastBy[k].recipient) < 0 && STAFF.indexOf(lastBy[k].sender) >= 0).length; if (aw) items.push(aw + ' guest follow-up(s) waiting for a reply.'); }
   return '<div class="card" style="margin:0 0 10px"><h3 style="margin:0 0 4px">' + esc(agent) + ' · my to-do</h3>' + (items.length ? '<ul style="margin:0;padding-left:18px">' + items.slice(0, 8).map(t => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '<p class="note" style="margin:0">Nothing open.</p>') + '</div>';
 }
 let seenChats = null;
