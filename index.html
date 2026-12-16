@@ -197,7 +197,7 @@ function decisions() {
   const ls = D.Lessons.filter(l => l.status === 'proposed');
   const done = D.Approvals.filter(a => a.status !== 'waiting').slice(-8).reverse();
   const sec = (t, n, h) => `<h3 style="margin:16px 0 6px">${t} <span class="tag">${n}</span></h3>` + (n ? h : '<p class="note">Nothing waiting.</p>');
-  return `<h2>Decisions for you (${decisionCount()})</h2><p class="sample">Everything the team cannot decide alone. Approve, change or reject; a note becomes an instruction the agents follow from then on.</p>
+  return `<h2>Decisions for you (${decisionCount()})</h2><p class="sample">Everything the team cannot decide alone. Approve, change or reject: the employee always answers the guest afterwards, in the guest\'s language, and your note tells them what to say and becomes a lesson for next time.</p>
   ${sec('Safety, open now', em.length, em.map(i => { const b = booking(i.booking_id); return `<div class="card hot"><span class="tag">EMERGENCY</span><b>${esc(i.category)}</b> · ${esc(b ? label(b) : '')}<br><span class="note">${esc(i.issue_id)}: ${esc(i.summary)}</span><div class="btns"><button class="b" data-open="${esc(i.booking_id)}">Open guest chat</button></div></div>`; }).join(''))}
   ${sec('Money and bookings', w.length, w.map(decisionCard).join(''))}
   ${sec('Lessons proposed by Nora', ls.length, ls.map(l => `<div class="card"><span class="tag">${esc(l.agent)}</span><b>${esc(l.rule)}</b><br><span class="note">${esc(l.evidence)}</span><div class="btns"><button class="b go" data-l="approved" data-id="${esc(l.lesson_id)}">Approve</button><button class="b" data-l="rejected" data-id="${esc(l.lesson_id)}">Reject</button></div></div>`).join(''))}
@@ -419,7 +419,7 @@ document.addEventListener('click', e => {
   else if (ds.p) { propSel = ds.p; render(); }
   else if (ds.g) { guestSel = ds.g; render(); }
   else if (ds.open) { sel = ds.open; view = 'Chats'; render(); }
-  else if (ds.a) { const k = (ds.px || '') + ds.id, amt = $('amt-' + k), nt = $('note-' + k); call('decideApproval', ds.id, ds.a, amt ? amt.value : '', nt ? nt.value : ''); }
+  else if (ds.a) { toast('Saving. The employee is now writing the answer to the guest…'); const k = (ds.px || '') + ds.id, amt = $('amt-' + k), nt = $('note-' + k); call('decideApproval', ds.id, ds.a, amt ? amt.value : '', nt ? nt.value : ''); }
   else if (ds.mode) call('setChatMode', ds.b, ds.mode);
   else if (ds.l) call('reviewLesson', ds.id, ds.l);
   else if (ds.batch) { toast('Learning run: the agents are thinking, this takes a minute…'); call('runBatch', Number(ds.batch)); }
