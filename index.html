@@ -16,7 +16,18 @@ nav{display:flex;gap:6px;overflow-x:auto}
 nav button{flex:none;min-height:38px;padding:0 13px;border:1px solid rgba(255,255,255,.35);border-radius:8px;background:transparent;color:#fff;font:600 14px Arial;cursor:pointer}
 nav button.on{background:#fff;color:var(--blue)}
 nav button .n{background:var(--acc);color:#fff;border-radius:999px;padding:0 7px;margin-left:6px;font-size:12px}
-main{padding:16px;max-width:1280px;margin:0 auto}
+main{padding:16px 0;min-width:0}
+#wrap{display:grid;grid-template-columns:minmax(0,1fr) 410px;gap:16px;max-width:1800px;margin:0 auto;padding:0 14px}
+#side{position:sticky;top:104px;align-self:start;max-height:calc(100vh - 300px);overflow-y:auto;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:16px}
+#side h2{font-size:18px}
+#side .split{grid-template-columns:1fr}
+#side .chat{max-height:240px}
+#side .grid{grid-template-columns:1fr}
+#emps{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
+#emps button{min-height:36px;padding:0 12px;border:1px solid var(--blue);border-radius:8px;background:#fff;color:var(--blue);font:600 14px Arial;cursor:pointer}
+#emps button.on{background:var(--blue);color:#fff}
+#emps button .n{background:var(--acc);color:#fff;border-radius:999px;padding:0 7px;margin-left:6px;font-size:12px}
+@media(max-width:1050px){#wrap{grid-template-columns:1fr}#side{position:static;max-height:none}}
 .banner{background:var(--acc);color:#fff;padding:8px 16px;font-weight:700}
 .sample{color:var(--mute);font-size:13px;margin:0 0 12px}
 h2{font-size:22px;margin:0 0 10px}h3{font-size:16px;margin:0 0 6px}
@@ -70,7 +81,7 @@ td{border-bottom:1px solid var(--line);padding:6px;vertical-align:top}
 <body>
 <header><h1>Berat PMS</h1><nav id="nav"></nav></header>
 <div id="ban" class="banner" style="display:none">All agents are paused. No AI calls are made.</div>
-<main id="main"><p>Loading from the Sheet…</p></main>
+<div id="wrap"><main id="main"><p>Loading from the Sheet…</p></main><aside id="side" aria-label="Employees"></aside></div>
 <div id="cmd">
   <div class="row">
     <button class="b" id="mic" aria-pressed="false">Mic: OFF</button>
@@ -104,8 +115,9 @@ if (!(window.google && google.script && google.script.run)) {
 </script>
 <script>
 {
-let D = null, view = 'Owner', sel = '', propSel = '', guestSel = '', resFilter = '', resSearch = '';
-const VIEWS = ['Owner', 'Calendar', 'Reservations', 'Properties', 'Guests', 'Elira', 'Dritan', 'Arta', 'Besi', 'Nora', 'Simulate'];
+let D = null, view = 'Owner', emp = 'Arta', sel = '', propSel = '', guestSel = '', resFilter = '', resSearch = '';
+const VIEWS = ['Owner', 'Calendar', 'Reservations', 'Properties', 'Guests', 'Simulate'];
+const EMPS = ['Elira', 'Dritan', 'Arta', 'Besi', 'Nora'];
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const S = k => (D.Settings.find(r => r.key === k) || {}).value;
@@ -134,7 +146,8 @@ function call(fn, ...args) {
 
 function nav() {
   const n = { Arta: waiting().length, Nora: D.Lessons.filter(l => l.status === 'proposed').length };
-  $('nav').innerHTML = VIEWS.map(v => `<button data-v="${v}" class="${v === view ? 'on' : ''}">${v}${n[v] ? `<span class="n">${n[v]}</span>` : ''}</button>`).join('');
+  $('nav').innerHTML = VIEWS.map(v => `<button data-v="${v}" class="${v === view ? 'on' : ''}">${v}</button>`).join('');
+  window.__n = n;
   $('ban').style.display = paused() ? 'block' : 'none';
   $('pause').textContent = paused() ? 'Resume agents' : 'Pause all agents';
 }
@@ -290,20 +303,23 @@ function render() {
   nav();
   const y = window.scrollY;
   $('main').innerHTML = (S('data_mode') === 'SAMPLE' ? '<p class="sample">Simulated data. Simulated date: ' + esc(today()) + '.</p>' : '') + V[view]();
+  const n = window.__n || {};
+  $('side').innerHTML = '<h2>Employees</h2><div id="emps">' + EMPS.map(v => `<button data-e="${v}" class="${v === emp ? 'on' : ''}">${v}${n[v] ? `<span class="n">${n[v]}</span>` : ''}</button>`).join('') + '</div>' + V[emp]();
   window.scrollTo(0, y);
 }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-v],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],#seed,#eod,#insadd'); if (!t) return;
+  const t = e.target.closest('[data-v],[data-e],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],#seed,#eod,#insadd'); if (!t) return;
   const ds = t.dataset;
   if (ds.v) { view = ds.v; render(); }
+  else if (ds.e) { emp = ds.e; render(); }
   else if (ds.c) { sel = ds.c; render(); }
   else if (ds.p) { propSel = ds.p; render(); }
   else if (ds.g) { guestSel = ds.g; render(); }
   else if (ds.a) { const amt = $('amt-' + ds.id), nt = $('note-' + ds.id); call('decideApproval', ds.id, ds.a, amt ? amt.value : '', nt ? nt.value : ''); }
   else if (ds.mode) call('setChatMode', ds.b, ds.mode);
   else if (ds.l) call('reviewLesson', ds.id, ds.l);
-  else if (ds.run) { toast('Running… the agents are thinking'); call('runScenario', ds.run, view === 'Elira' ? sel : ''); }
+  else if (ds.run) { toast('Running… the agents are thinking'); call('runScenario', ds.run, emp === 'Elira' ? sel : ''); }
   else if (ds.day) call('setSimDate', addDay(today(), Number(ds.day)));
   else if (ds.send) { const r = $('reply'); call('sendAsPerson', ds.send, r ? r.value : ''); }
   else if (t.id === 'seed') { toast('Adding demo data…'); call('seedMore'); }
@@ -349,10 +365,10 @@ function ask(agent, text) {
   if (busy) return; busy = true; lastAgent = agent; lastAt = Date.now();
   $('say').style.display = 'block'; $('say').textContent = agent + ' is thinking…';
   google.script.run.withSuccessHandler(r => {
-    busy = false; D = r.data; lastAt = Date.now(); render();
+    busy = false; D = r.data; lastAt = Date.now(); if (EMPS.indexOf(r.agent) >= 0) emp = r.agent; render();
     $('say').innerHTML = '<b>' + esc(r.agent) + ':</b> ' + esc(r.reply) + (r.cached ? ' <span class="note">(saved answer, no AI call)</span>' : '');
     speak(r.reply, r.agent);
-  }).withFailureHandler(e => { busy = false; $('say').textContent = ''; toast(e.message || String(e), true); resume(); }).askAgent(agent, text, view === 'Elira' ? sel : '');
+  }).withFailureHandler(e => { busy = false; $('say').textContent = ''; toast(e.message || String(e), true); resume(); }).askAgent(agent, text, emp === 'Elira' ? sel : '');
 }
 function isSq(t) { return /[ëç]|\b(është|faleminderit|nuk|për|një|dhe|ju lutem|mirë|ose|shumë|nesër|dhomë)\b/i.test(t); }
 const GENDER = { Elira: 'f', Arta: 'f', Nora: 'f', Dritan: 'm', Besi: 'm' };
