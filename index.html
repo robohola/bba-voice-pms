@@ -126,6 +126,8 @@ if (!(window.google && google.script && google.script.run)) {
   const mk = (ok, err) => new Proxy({}, { get: (t, fn) => fn === 'withSuccessHandler' ? f => mk(f, err) : fn === 'withFailureHandler' ? f => mk(ok, f) : (...a) => call(fn, a, ok, err) });
   window.google = { script: { run: mk() } };
 }
+</script>
+<script>
 {
 let D = null, view = 'Owner', emp = 'Alice', sel = '', propSel = '', guestSel = '', resFilter = '', resSearch = '';
 const VIEWS = ['Owner', 'Chats', 'Calendar', 'Reservations', 'Properties', 'Guests', 'Simulate'];
@@ -463,7 +465,7 @@ function isSq(t) { return /[ëç]|\b(është|faleminderit|nuk|për|një|dhe|ju l
 const GENDER = { Emma: 'f', Alice: 'f', Nora: 'f', Daniel: 'm', Ben: 'm' };
 const TUNE = { Emma: { p: 1.12, r: 1.0 }, Alice: { p: 1.0, r: 1.03 }, Nora: { p: 1.22, r: 0.97 }, Daniel: { p: 0.82, r: 0.98 }, Ben: { p: 0.68, r: 0.94 } };
 const FEM = /samantha|karen|moira|tessa|serena|fiona|allison|ava\b|susan|zira|aria|jenny|libby|sonia|female|victoria|kate|emma|amelie|joanna|salli|ioana|vicki|nicky/i;
-const MALE = /daniel|alex\b|fred|oliver|tom\b|guy|davis|ryan|thomas|\bmale\b|arthur|james|brian|rishi|aaron|eddy|reed|rocko|ralph/i;
+const MALE = /daniel|alex\b|fred|oliver|tom\b|guy|davis|ryan|thomas|\bmale\b|arthur|james|brian|rishi|aaron|eddy|reed|rocko|ralph|david|mark\b|george|richard|ravi|sean|liam|christopher|eric|guy|roger|steffan|stefan|mathieu|henri|paul\b|hamed|google uk english male|microsoft (andrew|brandon|christopher|eric|guy|roger|steffan|ryan)/i;
 function voiceScore(v, g) {
   const n = v.name + ' ' + v.voiceURI; let s = 0;
   if (/natural|neural|premium|enhanced|online/i.test(n)) s += 4;
@@ -473,13 +475,39 @@ function voiceScore(v, g) {
   if (!v.localService) s += 1;
   return s;
 }
+function savedVoice(agent) { try { const n = localStorage.getItem('bba_v_' + agent); return n ? speechSynthesis.getVoices().find(v => v.name === n) : null; } catch (x) { return null; } }
 function pickVoice(agent, sq) {
+  const sv = savedVoice(agent); if (sv && (!sq || sv.lang.toLowerCase().startsWith('sq'))) return sv; if (sv && sq) return sv;
   const vs = speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().replace('_', '-').startsWith(sq ? 'sq' : 'en'));
   if (!vs.length) return null;
   const g = GENDER[agent], sorted = vs.slice().sort((a, b) => voiceScore(b, g) - voiceScore(a, g));
+  if (g === 'm' && sq && !MALE.test(sorted[0].name)) return null; // only a female Albanian voice exists: use an English male voice instead
   const top = sorted.filter(v => voiceScore(v, g) === voiceScore(sorted[0], g));
   return top[Object.keys(GENDER).indexOf(agent) % top.length] || sorted[0];
 }
+/* Voice test panel: hear and pick a voice per agent, saved in this browser */
+function voicePanel() {
+  let p = $('vpanel'); if (p) { p.style.display = p.style.display === 'none' ? 'block' : 'none'; if (p.style.display === 'block') fillVoices(); return; }
+  p = document.createElement('div'); p.id = 'vpanel'; p.style.cssText = 'margin:6px 0;padding:8px;border:1px solid #ccd;border-radius:8px;background:#fff;font-size:13px';
+  $('heard').parentNode.insertBefore(p, $('heard')); fillVoices();
+}
+function fillVoices() {
+  const p = $('vpanel'), all = speechSynthesis.getVoices(), en = all.filter(v => /^en/i.test(v.lang));
+  const males = en.filter(v => MALE.test(v.name) && !FEM.test(v.name)).length, fems = en.filter(v => FEM.test(v.name) && !MALE.test(v.name)).length;
+  let h = '<b>Voices on this browser</b> (' + en.length + ' English found: ' + males + ' male, ' + fems + ' female). ';
+  if (!all.length) h += 'The browser has not loaded its voices yet, reopen this panel in a second.';
+  else if (!males) h += '<span style="color:#b00"><b>No male voice is installed here.</b> Male agents will sound female until a male voice is added in your system, or ElevenLabs is switched on.</span>';
+  h += '<table style="margin-top:6px">';
+  for (const a of Object.keys(GENDER)) {
+    const g = GENDER[a], cur = (savedVoice(a) || pickVoice(a, false) || {}).name || '';
+    h += '<tr><td style="padding:2px 8px"><b>' + a + '</b> (' + (g === 'm' ? 'male' : 'female') + ')</td><td><select data-va="' + a + '">' + en.map(v => '<option' + (v.name === cur ? ' selected' : '') + '>' + esc(v.name) + '</option>').join('') + '</select></td><td><button class="b" data-vt="' + a + '">Test</button></td></tr>';
+  }
+  p.innerHTML = h + '</table>';
+  p.querySelectorAll('[data-va]').forEach(sel => sel.onchange = () => { try { localStorage.setItem('bba_v_' + sel.dataset.va, sel.value); } catch (x) {} });
+  p.querySelectorAll('[data-vt]').forEach(b => b.onclick = () => { const a = b.dataset.vt, sel = p.querySelector('[data-va="' + a + '"]'); try { localStorage.setItem('bba_v_' + a, sel.value); } catch (x) {} speakBrowser('Hello, this is ' + a + '. How can I help you today?', a); });
+}
+if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => { const p = $('vpanel'); if (p && p.style.display !== 'none') fillVoices(); };
+(function () { const b = document.createElement('button'); b.className = 'b'; b.textContent = 'Voices'; b.title = 'Hear and choose a voice for each employee'; b.onclick = voicePanel; $('stop').parentNode.insertBefore(b, $('stop').nextSibling); })();
 const EL_ON = false; // ElevenLabs voices: switched off until Robo says to turn them on
 const CLOSE_EN = ' Anything else I can help you with?', CLOSE_SQ = " A mund t'ju ndihmoj me diçka tjetër?";
 let curAudio = null;
