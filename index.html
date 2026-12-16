@@ -17,17 +17,21 @@ nav button{flex:none;min-height:38px;padding:0 13px;border:1px solid rgba(255,25
 nav button.on{background:#fff;color:var(--blue)}
 nav button .n{background:var(--acc);color:#fff;border-radius:999px;padding:0 7px;margin-left:6px;font-size:12px}
 main{padding:16px 0;min-width:0}
-#wrap{display:grid;grid-template-columns:minmax(0,1fr) 410px;gap:16px;max-width:1800px;margin:0 auto;padding:0 14px}
-#side{position:sticky;top:104px;align-self:start;max-height:calc(100vh - 300px);overflow-y:auto;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:16px}
+#wrap{display:grid;grid-template-columns:minmax(0,1fr) 10px var(--sw,42vw);gap:10px;max-width:2200px;margin:0 auto;padding:0 14px}
+#wrap.col{grid-template-columns:minmax(0,1fr) 28px 0}#wrap.col #side{display:none}
+#dv{cursor:col-resize;background:var(--line);border-radius:6px;position:sticky;top:104px;align-self:start;height:calc(100vh - 240px);margin-top:16px;display:flex;align-items:flex-start;justify-content:center;touch-action:none}
+#dvb{min-height:28px;width:28px;margin-top:6px;border:1px solid var(--blue);background:#fff;color:var(--blue);border-radius:6px;font-weight:700;cursor:pointer;padding:0}
+#wrap.col #dv{width:28px}
+#side{position:sticky;top:104px;align-self:start;max-height:calc(100vh - 240px);overflow-y:auto;background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin-top:16px;font-size:15px;line-height:1.5}
 #side h2{font-size:18px}
 #side .split{grid-template-columns:1fr}
-#side .chat{max-height:240px}
+#side .chat{max-height:none;min-height:200px;font-size:15px}
 #side .grid{grid-template-columns:1fr}
 #emps{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
 #emps button{min-height:36px;padding:0 12px;border:1px solid var(--blue);border-radius:8px;background:#fff;color:var(--blue);font:600 14px Arial;cursor:pointer}
 #emps button.on{background:var(--blue);color:#fff}
 #emps button .n{background:var(--acc);color:#fff;border-radius:999px;padding:0 7px;margin-left:6px;font-size:12px}
-@media(max-width:1050px){#wrap{grid-template-columns:1fr}#side{position:static;max-height:none}}
+@media(max-width:1050px){#wrap,#wrap.col{grid-template-columns:1fr}#dv{display:none}#wrap.col #side{display:block}#side{position:static;max-height:none}}
 .banner{background:var(--acc);color:#fff;padding:8px 16px;font-weight:700}
 .sample{color:var(--mute);font-size:13px;margin:0 0 12px}
 h2{font-size:22px;margin:0 0 10px}h3{font-size:16px;margin:0 0 6px}
@@ -81,7 +85,7 @@ td{border-bottom:1px solid var(--line);padding:6px;vertical-align:top}
 <body>
 <header><h1>Berat PMS</h1><nav id="nav"></nav></header>
 <div id="ban" class="banner" style="display:none">All agents are paused. No AI calls are made.</div>
-<div id="wrap"><main id="main"><p>Loading from the Sheet…</p></main><aside id="side" aria-label="Employees"></aside></div>
+<div id="wrap"><main id="main"><p>Loading from the Sheet…</p></main><div id="dv" title="Drag to resize"><button id="dvb" title="Hide employees">▶</button></div><aside id="side" aria-label="Employees"></aside></div>
 <div id="cmd">
   <div class="row">
     <button class="b" id="mic" aria-pressed="false">Mic: OFF</button>
@@ -479,6 +483,21 @@ $('pause').onclick = () => call('setPaused', !paused());
 google.script.run.withSuccessHandler(r => { D = r; render(); })
   .withFailureHandler(e => { $('main').textContent = 'Could not load the Sheet: ' + (e.message || e); }).getAll();
 }
+
+/* resizable split: drag the divider, or collapse the employees panel */
+(function () {
+  const wrap = $('wrap'), dv = $('dv'), btn = $('dvb');
+  const set = px => { px = Math.max(300, Math.min(px, innerWidth * 0.7)); wrap.style.setProperty('--sw', px + 'px'); try { localStorage.setItem('bba_sw', String(Math.round(px))); } catch (x) {} };
+  const saved = +(localStorage.getItem('bba_sw') || 0); if (saved) set(saved);
+  if (localStorage.getItem('bba_col') === '1') { wrap.classList.add('col'); btn.textContent = '◀'; }
+  dv.addEventListener('pointerdown', e => {
+    if (e.target === btn) return; e.preventDefault(); dv.setPointerCapture(e.pointerId);
+    const mv = ev => set(innerWidth - ev.clientX - 14);
+    const up = () => { dv.removeEventListener('pointermove', mv); dv.removeEventListener('pointerup', up); };
+    dv.addEventListener('pointermove', mv); dv.addEventListener('pointerup', up);
+  });
+  btn.onclick = () => { const c = wrap.classList.toggle('col'); btn.textContent = c ? '◀' : '▶'; btn.title = c ? 'Show employees' : 'Hide employees'; try { localStorage.setItem('bba_col', c ? '1' : '0'); } catch (x) {} };
+})();
 </script>
 </body>
 </html>
