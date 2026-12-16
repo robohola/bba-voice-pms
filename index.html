@@ -512,14 +512,41 @@ function heard(t, alts) {
   $('heard').textContent += '  → ' + (r.kept ? 'no name heard, Alice passed it to ' + r.agent + ' (' + r.why + ')' : r.agent + ' (matched "' + r.matched + '"' + (used !== t ? ' in another guess' : '') + ')');
   ask(r.agent, r.text, r.routed ? r : null);
 }
+let reqSeq = 0, askT = null;
+/* Answers that need no AI: simple status questions are read straight from the Sheet data already on the page. */
+function freeAnswer(text) {
+  const x = text.toLowerCase().trim();
+  if (x.length > 90 || /\b(send|tell|ask|write|message|call|book|refund|approve|reject|cancel|schedule|remind|reply|email|report|dërgo|thuaj|pyet|shkruaj|rezervo|raport)\b/.test(x)) return '';
+  const nm = b => (guest(b.guest_id).name || b.guest_id) + ' (' + where(b.unit_id) + ')';
+  const t = today();
+  if (/(waiting|pending|decisions?|approvals?|në pritje|për vendim)/.test(x)) { const w = waiting(); return w.length ? w.length + ' waiting for a decision: ' + w.map(a => a.type + ' EUR ' + a.amount_eur + ' (' + a.approval_id + ')').join('; ') + '.' : 'Nothing is waiting for a decision.'; }
+  if (/(issues?|problems?|çështje|probleme)/.test(x)) { const o = openIssues(); return o.length ? o.length + ' open issue' + (o.length > 1 ? 's' : '') + ': ' + o.map(i => i.issue_id + ' ' + i.urgency + ' ' + i.category + (booking(i.booking_id) ? ' (' + nm(booking(i.booking_id)) + ')' : '')).join('; ') + '.' : 'No open issues.'; }
+  if (/arriv|check.?ins? today|mbërrij/.test(x)) { const a = D.Bookings.filter(b => d10(b.check_in) === t); return a.length ? a.length + ' arriving today: ' + a.map(nm).join('; ') + '.' : 'No arrivals today.'; }
+  if (/depart|check.?outs? today|largohen/.test(x)) { const a = D.Bookings.filter(b => d10(b.check_out) === t); return a.length ? a.length + ' leaving today: ' + a.map(nm).join('; ') + '.' : 'No departures today.'; }
+  if (/how many.*(in house|staying|guests|stays)|sa mysafirë/.test(x)) return inHouse().length + ' stays in house tonight.';
+  if (x.length < 50 && /(what.?s (going on|happening|up)|status|how is it going|si po shkon)/.test(x)) return inHouse().length + ' in house, ' + D.Bookings.filter(b => d10(b.check_in) === t).length + ' arriving, ' + D.Bookings.filter(b => d10(b.check_out) === t).length + ' leaving today, ' + openIssues().length + ' open issues, ' + waiting().length + ' waiting for a decision.';
+  return '';
+}
 function ask(agent, text, via) {
-  if (busy) return; busy = true; lastAgent = agent; lastAt = Date.now();
-  $('say').style.display = 'block'; $('say').textContent = (via && agent !== 'Alice' ? 'Alice passes this to ' + agent + '… ' : '') + agent + ' is thinking…';
+  const free = freeAnswer(text);
+  if (free) {
+    reqSeq++; busy = false; clearInterval(askT); lastAgent = agent; lastAt = Date.now(); if (EMPS.indexOf(agent) >= 0) emp = agent; render();
+    $('say').style.display = 'block'; $('say').innerHTML = '<b>' + esc(agent) + ':</b> ' + esc(free) + ' <span class="note">(read from the Sheet in 0 s, no AI call)</span>';
+    speak(free, agent); return;
+  }
+  const id = ++reqSeq, t0 = Date.now(); // a newer question never gets blocked: an older late answer is shown but not spoken
+  if (speaking) stopSpeech();
+  busy = true; lastAgent = agent; lastAt = t0;
+  const pre = via && agent !== 'Alice' ? 'Alice passes this to ' + agent + '… ' : '';
+  $('say').style.display = 'block'; $('say').textContent = pre + agent + ' is thinking…';
+  clearInterval(askT); askT = setInterval(() => { if (id === reqSeq && busy) $('say').textContent = pre + agent + ' is thinking… ' + Math.round((Date.now() - t0) / 1000) + ' s'; }, 1000);
   google.script.run.withSuccessHandler(r => {
-    busy = false; D = r.data; lastAt = Date.now(); if (EMPS.indexOf(r.agent) >= 0) emp = r.agent; render();
-    $('say').innerHTML = (via && r.agent !== 'Alice' ? '<span class="note">Alice: I passed this to ' + esc(r.agent) + ' (' + esc(via.why) + ').</span><br>' : '') + '<b>' + esc(r.agent) + ':</b> ' + esc(r.reply) + (r.cached ? ' <span class="note">(saved answer, no AI call)</span>' : '');
+    const secs = Math.round((Date.now() - t0) / 100) / 10;
+    if (id !== reqSeq) { D = r.data; render(); toast('A late answer from ' + r.agent + ' arrived after you asked something newer. It is in the chat, not spoken.'); return; }
+    busy = false; clearInterval(askT); D = r.data; lastAt = Date.now(); if (EMPS.indexOf(r.agent) >= 0) emp = r.agent; render();
+    $('say').innerHTML = (via && r.agent !== 'Alice' ? '<span class="note">Alice: I passed this to ' + esc(r.agent) + ' (' + esc(via.why) + ').</span><br>' : '') + '<b>' + esc(r.agent) + ':</b> ' + esc(r.reply) + (r.cached ? ' <span class="note">(saved answer, no AI call)</span>' : '') + ' <span class="note">· ' + secs + ' s</span>';
     speak(r.reply, r.agent);
-  }).withFailureHandler(e => { busy = false; $('say').textContent = ''; toast(e.message || String(e), true); resume(); }).askAgent(agent, text, emp === 'Emma' ? sel : '');
+  }).withFailureHandler(e => { if (id !== reqSeq) return; busy = false; clearInterval(askT); $('say').textContent = ''; toast(e.message || String(e), true); resume(); }).askAgent(agent, text, emp === 'Emma' ? sel : '');
 }
 function isSq(t) { return /[ëç]|\b(është|faleminderit|nuk|për|një|dhe|ju lutem|mirë|ose|shumë|nesër|dhomë)\b/i.test(t); }
 const GENDER = { Emma: 'f', Alice: 'f', Nora: 'f', Daniel: 'm', Ben: 'm' };
@@ -600,20 +627,34 @@ function speak(text, agent) {
     playEL(got, agent, 0, sq);
   }
 }
+let spkTok = 0;
+function chunkText(t) {
+  const parts = t.match(/[^.!?…]+[.!?…]*\s*/g) || [t], out = []; let cur = '';
+  for (const p of parts) { if ((cur + p).length > 180 && cur) { out.push(cur.trim()); cur = p; } else cur += p; }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
 function speakBrowser(text, agent) {
   if (!text || !window.speechSynthesis) { speaking = false; resume(); return; }
-  speechSynthesis.cancel();
+  const tok = ++spkTok; speechSynthesis.cancel();
   agent = agent || lastAgent || 'Alice';
-  const u = new SpeechSynthesisUtterance(text), sq = isSq(text), t = TUNE[agent] || { p: 1, r: 1 };
-  u.lang = sq ? 'sq-AL' : 'en-US'; u.pitch = t.p; u.rate = t.r;
+  const sq = isSq(text), t = TUNE[agent] || { p: 1, r: 1 };
   const v = pickVoice(agent, sq) || (sq ? pickVoice(agent, false) : null);
-  if (v) { u.voice = v; u.lang = v.lang; }
   $('heard').textContent = (v ? 'Voice for ' + agent + ': ' + v.name : 'No matching voice found; using the default voice') + (sq && v && !v.lang.toLowerCase().startsWith('sq') ? ' (no Albanian voice installed, English voice reads it)' : '');
   speaking = true; try { rec && rec.stop(); } catch (x) {}
-  u.onend = u.onerror = () => { speaking = false; resume(); };
-  speechSynthesis.speak(u);
+  const chunks = chunkText(text); let i = 0;
+  const next = () => {
+    if (tok !== spkTok) return; // a newer utterance or Stop took over: this old one must not touch the state
+    if (i >= chunks.length) { speaking = false; resume(); return; }
+    const u = new SpeechSynthesisUtterance(chunks[i++]);
+    u.lang = sq ? 'sq-AL' : 'en-US'; u.pitch = t.p; u.rate = t.r;
+    if (v) { u.voice = v; u.lang = v.lang; }
+    u.onend = next; u.onerror = e => { if (tok !== spkTok) return; if (e && (e.error === 'interrupted' || e.error === 'canceled')) return; next(); };
+    speechSynthesis.speak(u);
+  };
+  setTimeout(next, 80);
 }
-function resume() { if (micOn && !speaking && !busy) { try { startRec(); } catch (x) {} } }
+function resume() { setTimeout(() => { if (micOn && !speaking && !busy) { try { startRec(); } catch (x) {} } }, 600); } // short pause so the microphone does not hear the end of the agent's own voice
 
 $('send').onclick = () => { const tx = $('txt').value.trim(); if (!tx) return; const r = route(tx); $('txt').value = ''; ask(r.agent, r.text, r.routed ? r : null); };
 $('txt').addEventListener('keydown', e => { if (e.key === 'Enter') $('send').click(); });
@@ -629,7 +670,7 @@ function askInChat(bid) {
     .withFailureHandler(e => { busy = false; toast(e.message || String(e), true); }).askAgent(ag, tx, bid);
 }
 function stopSpeech() {
-  try { speechSynthesis.cancel(); } catch (x) {}
+  spkTok++; try { speechSynthesis.cancel(); } catch (x) {}
   if (curAudio) { try { curAudio.pause(); } catch (x) {} }
   const was = speaking; speaking = false;
   if (was) $('heard').textContent = 'Stopped. I am listening.';
