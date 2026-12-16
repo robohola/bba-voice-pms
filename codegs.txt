@@ -17,7 +17,7 @@ function setupApiToken() {
   if (!p.getProperty('API_TOKEN')) p.setProperty('API_TOKEN', Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, ''));
   return 'API token is set (' + p.getProperty('API_TOKEN').length + ' characters)';
 }
-var API_FNS_ = { getAll: 1, askAgent: 1, speakEL: 1, decideApproval: 1, addInstruction: 1, setChatMode: 1, setPaused: 1, setSimDate: 1, reviewLesson: 1, sendAsPerson: 1, runScenario: 1, endOfDay: 1, runBatch: 1, runConflict: 1, followUpSilent: 1, repairState: 1, reviewCases: 1, flagAction: 1, completeJob: 1, guestConfirmed: 1, migrateNames: 1, seedMore: 1 };
+var API_FNS_ = { getAll: 1, askAgent: 1, speakEL: 1, decideApproval: 1, addInstruction: 1, setChatMode: 1, setPaused: 1, setSimDate: 1, reviewLesson: 1, sendAsPerson: 1, runScenario: 1, endOfDay: 1, runBatch: 1, runConflict: 1, followUpSilent: 1, repairState: 1, reviewCases: 1, cleanChats: 1, flagAction: 1, completeJob: 1, guestConfirmed: 1, migrateNames: 1, seedMore: 1 };
 function doPost(e) {
   let out;
   try {
@@ -824,6 +824,19 @@ function completeJob(issueId) {
 /** Robo closes a case himself (overrides the rules). */
 function guestConfirmed(issueId) {
   return locked_(function () { const i = getAll().Issues.filter(function (x) { return x.issue_id === issueId; })[0]; if (!i) throw new Error('Case not found.'); setIssue_(issueId, 'closed'); log_(i.booking_id, 'System', '', 'Robo closed case ' + issueId + ' himself.', 'system'); return getAll(); });
+}
+
+/** One-time cleanup: delete the premature closing messages and their "Case closed by" events, then reopen those cases by the rules. */
+function cleanChats() {
+  const sh = ss_().getSheetByName('Chats'), vals = sh.getDataRange().getValues(), head = vals[0], tc = head.indexOf('text'), ic = head.indexOf('msg_id');
+  const bad = /(We are glad this is sorted|Gëzohemi që u zgjidh|Case closed by )/;
+  const removed = [];
+  locked_(function () {
+    for (let r = vals.length - 1; r >= 1; r--) if (bad.test(String(vals[r][tc]))) { removed.push(vals[r][ic]); sh.deleteRow(r + 1); }
+    dropTab_('Chats');
+  });
+  const rv = reviewCases(false);
+  return { removed: removed.length, reopened: rv.reopened, data: getAll() };
 }
 
 /** Learning run: plays up to n random scenarios (capped per day), then Nora proposes one lesson for the owner to approve. */
