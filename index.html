@@ -66,6 +66,9 @@ td{border-bottom:1px solid var(--line);padding:6px;vertical-align:top}
 .occ{display:grid;grid-template-columns:180px 1fr 44px;gap:8px;align-items:center;font-size:14px;margin:3px 0}
 .bar{height:12px;background:var(--sim);border-radius:3px}.bar i{display:block;height:12px;background:var(--blue);border-radius:3px}
 .chat{display:grid;gap:6px;max-height:380px;overflow-y:auto;padding:4px}
+.cl{height:calc(100vh - 340px);min-height:340px;overflow-y:auto;padding-right:4px}.tp{display:flex;flex-direction:column;height:calc(100vh - 340px);min-height:340px}.tp .chat{flex:1 1 auto;max-height:none;min-height:0;overflow-y:auto}.tp>*{flex:none}.tp>.chat{flex:1 1 auto}
+#side .cl{height:auto;overflow:visible}#side .tp{height:auto}#side .tp .chat{max-height:420px}
+details.old>summary{cursor:pointer;font-weight:700;margin:8px 0;color:var(--mute)}
 .msg{max-width:85%;padding:7px 10px;border-radius:12px;background:var(--sim);font-size:14px}
 .msg.me{justify-self:end;background:#0b3d91;color:#fff}
 .msg.g{background:#e3f4e1;border-left:5px solid #2e9e44}
@@ -289,20 +292,23 @@ function thread(bid) {
   }).join('') || '<p class="note">No messages yet.</p>';
   const p = b.chat_mode === 'person', def = defaultAs(bid);
   const opt = (arr, d) => arr.map(a => `<option value="${a === 'Robo' ? 'Owner' : a}"${a === d ? ' selected' : ''}>${a}</option>`).join('');
-  const wo = waitingOn(bid); return `<h3>${esc(label(b))} ${waitTag(bid)}</h3><div class="note" style="margin:2px 0 4px"><b>Next to act: ${esc(wo.who)}</b> · ${esc(wo.why)}. Message tags show sender, type and who it was written to.</div><div class="note">${esc(b.channel)} · ${esc(b.rate_plan)} · ${esc(d10(b.check_in))} to ${esc(d10(b.check_out))} · EUR ${esc(b.total_eur)} · ${esc(b.payment)} · one chat for everything about this guest</div>
-  <div class="chat" id="chatbox">${ms}</div>
+  const wo = waitingOn(bid); return `<div class="tp"><h3>${esc(label(b))} ${waitTag(bid)}</h3><div class="note" style="margin:2px 0 4px"><b>Next to act: ${esc(wo.who)}</b> · ${esc(wo.why)}. Message tags show sender, type and who it was written to.</div><div class="note">${esc(b.channel)} · ${esc(b.rate_plan)} · ${esc(d10(b.check_in))} to ${esc(d10(b.check_out))} · EUR ${esc(b.total_eur)} · ${esc(b.payment)} · one chat for everything about this guest</div>
+  <div class="chat" id="chatbox" data-keep="chat">${ms}</div>
   <textarea id="reply" rows="2" placeholder="Write here. Send it to the guest yourself, or ask an employee to do it." style="width:100%;margin-top:6px"></textarea>
   <div class="btns"><label class="note">Send to guest as <select id="asw">${opt(['Emma', 'Daniel', 'Alice', 'Robo'], def)}</select></label><button class="b go" data-send="${esc(bid)}">Send to guest</button>
   <label class="note">or ask <select id="askw">${opt(['Emma', 'Daniel', 'Alice'], def)}</select> to do it</label><button class="b" data-askc="${esc(bid)}">Ask employee</button>
   ${p ? `<button class="b" data-mode="AI" data-b="${esc(bid)}">Hand back to agents</button>` : `<button class="b" data-mode="person" data-b="${esc(bid)}">Take over chat</button>`}</div>
-  <div class="note">Default sender is the employee who last handled this guest (${esc(def)}), so the guest never sees "the owner asked". Choose Robo to write under your own name. ${p ? 'A person holds this chat; agents only draft.' : ''}</div>`;
+  <div class="note">Default sender is the employee who last handled this guest (${esc(def)}), so the guest never sees "the owner asked". Choose Robo to write under your own name. ${p ? 'A person holds this chat; agents only draft.' : ''}</div></div>`;
 }
 
 function chatList() {
   const bs = D.Bookings.filter(b => D.Chats.some(m => m.booking_id === b.booking_id));
   if (!sel || !bs.some(b => b.booking_id === sel)) sel = (bs[0] || {}).booking_id || '';
   const chip = b => waitTag(b.booking_id);
-  return `<div class="split"><div>${bs.map(b => `<div class="item ${b.booking_id === sel ? 'on' : ''}" data-c="${esc(b.booking_id)}"><b>${esc(guest(b.guest_id).name)}</b> <span class="tag">${esc(guest(b.guest_id).writes_in || '')}</span> ${chip(b)}<br><span class="note">${esc(where(b.unit_id))}${b.chat_mode === 'person' ? ' · person' : ''}</span></div>`).join('')}</div><div class="card">${thread(sel)}</div></div>`;
+  const item = b => `<div class="item ${b.booking_id === sel ? 'on' : ''}" data-c="${esc(b.booking_id)}"><b>${esc(guest(b.guest_id).name)}</b> <span class="tag">${esc(guest(b.guest_id).writes_in || '')}</span> ${chip(b)}<br><span class="note">${esc(where(b.unit_id))}${b.chat_mode === 'person' ? ' · person' : ''}</span></div>`;
+  const isOpen = b => D.Issues.some(i => i.booking_id === b.booking_id && i.status !== 'closed') || D.Approvals.some(a => a.booking_id === b.booking_id && a.status === 'waiting') || b.chat_mode === 'person' || waitingOn(b.booking_id).who === 'Emma';
+  const op = bs.filter(isOpen), cl = bs.filter(b => !isOpen(b));
+  return `<div class="split"><div class="cl" data-keep="list"><h3 style="margin:0 0 6px">Open (${op.length})</h3>${op.map(item).join('') || '<p class="note">No open chats.</p>'}<details class="old"${cl.some(b => b.booking_id === sel) ? ' open' : ''}><summary>Closed and older (${cl.length})</summary>${cl.map(item).join('')}</details></div><div class="card">${thread(sel)}</div></div>`;
 }
 
 function calendar() {
@@ -517,14 +523,18 @@ const V = {
   Chats() { return `<h2>Guest chats</h2><p class="note">One chat per guest for everything: guest messages, employees, events and Robo.</p>${chatList()}`; }
 };
 
+const KEEP = {};
 function render() {
   nav();
   const y = window.scrollY;
+  document.querySelectorAll('[data-keep]').forEach(c => { KEEP[c.dataset.keep + '|' + (window.__ls || sel)] = { t: c.scrollTop, b: c.scrollHeight - c.scrollTop - c.clientHeight < 40 }; });
   $('main').innerHTML = fbBox() + (S('data_mode') === 'SAMPLE' ? '<p class="sample">Simulated data. Simulated date: ' + esc(today()) + '.</p>' : '') + V[view]();
   const n = window.__n || {};
   $('emps').innerHTML = EMPS.map(v => `<button data-e="${v}" class="${v === emp && !$('wrap').classList.contains('col') ? 'on' : ''}">${v}${n[v] ? `<span class="n">${n[v]}</span>` : ''}</button>`).join('');
   $('side').innerHTML = roleCard(emp) + todoCard(emp) + V[emp]();
-  document.querySelectorAll('.chat').forEach(c => { c.scrollTop = c.scrollHeight; });
+  document.querySelectorAll('[data-keep]').forEach(c => { const r = KEEP[c.dataset.keep + '|' + sel]; if (r && !r.b) c.scrollTop = r.t; else if (c.dataset.keep === 'list') c.scrollTop = r ? r.t : 0; else c.scrollTop = c.scrollHeight; });
+  document.querySelectorAll('.chat:not([data-keep])').forEach(c => { c.scrollTop = c.scrollHeight; });
+  window.__ls = sel;
   window.scrollTo(0, y);
 }
 
