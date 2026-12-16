@@ -605,6 +605,8 @@ function playEL(parts, agent, i, sq) {
   a.play().catch(() => { speaking = false; resume(); });
 }
 function speak(text, agent) {
+  /* Only words addressed to the owner are spoken; the message an employee sends to a guest (SEND: line) stays silent text. */
+  text = String(text || '').split('\n').filter(l => !/^\s*SEND:/i.test(l)).join(' ').trim();
   if (!text || !$('vo').checked) { resume(); return; }
   if (!EL_ON) { speakBrowser(text, agent || lastAgent || 'Alice'); return; }
   agent = agent || lastAgent || 'Alice';
@@ -703,7 +705,7 @@ function pollReplies() {
     const old = seenChats; seenChats = r.Chats.length; if (old === null) { D = r; return; }
     const fresh = r.Chats.slice(old).filter(m => EMPS.indexOf(m.recipient) >= 0 && EMPS.indexOf(m.sender) < 0 && m.sender !== 'Owner');
     D = r; if (fresh.length) render();
-    if (fresh.length) { const m = fresh[fresh.length - 1], msg = m.sender + ' replied to ' + m.recipient + ': ' + String(m.text).slice(0, 140); toast(msg); if ($('vo').checked && !speaking) speak(m.sender + ' replied to me. ' + String(m.text).slice(0, 140), m.recipient); }
+    if (fresh.length) { const m = fresh[fresh.length - 1], msg = m.sender + ' replied to ' + m.recipient + ': ' + String(m.text).slice(0, 140); toast(msg); if ($('vo').checked && !speaking) speak(m.sender + ' has replied. It is in the chat.', m.recipient); }
   }).withFailureHandler(() => {}).getAll();
 }
 setInterval(pollReplies, 60000);
