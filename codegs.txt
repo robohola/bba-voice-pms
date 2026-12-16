@@ -17,7 +17,7 @@ function setupApiToken() {
   if (!p.getProperty('API_TOKEN')) p.setProperty('API_TOKEN', Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, ''));
   return 'API token is set (' + p.getProperty('API_TOKEN').length + ' characters)';
 }
-var API_FNS_ = { getAll: 1, askAgent: 1, speakEL: 1, decideApproval: 1, addInstruction: 1, setChatMode: 1, setPaused: 1, setSimDate: 1, reviewLesson: 1, sendAsPerson: 1, runScenario: 1, endOfDay: 1, runBatch: 1, runConflict: 1, followUpSilent: 1, repairState: 1, reviewCases: 1, cleanChats: 1, flagAction: 1, completeJob: 1, guestConfirmed: 1, migrateNames: 1, seedMore: 1 };
+var API_FNS_ = { getAll: 1, askAgent: 1, speakEL: 1, decideApproval: 1, addInstruction: 1, setChatMode: 1, setPaused: 1, setSimDate: 1, reviewLesson: 1, sendAsPerson: 1, runScenario: 1, endOfDay: 1, runBatch: 1, runConflict: 1, followUpSilent: 1, repairState: 1, reviewCases: 1, cleanChats: 1, getBrains: 1, brainSave: 1, brainRetire: 1, brainShare: 1, addFeedback: 1, curateBrains: 1, migrateLessons: 1, flagAction: 1, completeJob: 1, guestConfirmed: 1, migrateNames: 1, seedMore: 1 };
 function doPost(e) {
   let out;
   try {
@@ -149,10 +149,14 @@ function log_(booking, sender, recipient, text, mode, extra) {
   });
 }
 
+var LD_ = 0;
+/** Reentrant script lock: releasing a lock flushes the Sheet, so a whole case runs under ONE lock instead of twenty. */
 function locked_(fn) {
+  if (LD_ > 0) return fn();
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
-  try { return fn(); } finally { lock.releaseLock(); }
+  LD_++;
+  try { return fn(); } finally { LD_--; lock.releaseLock(); }
 }
 
 /* ---------- owner actions that need no AI ---------- */
@@ -208,6 +212,7 @@ function decideApproval(id, decision, amount, note, sim) {
     final = decision === 'changed' ? patch.amount_eur : row.amount_eur;
     log_(row.booking_id, 'System', row.proposed_by, (sim ? 'SIMULATED owner decision on ' : 'Owner decision on ') + id + ' (' + row.type + ', EUR ' + final + '): ' + decision, 'system');
     if (note) addInstruction_(row.proposed_by, row.type, note, (sim ? 'Simulated owner, decision ' : 'From decision ') + id + ' (' + decision + ')', sim ? 'sim' : 'approved');
+    brainAdd_('Rob', { kind: 'decision', situation: row.type, text: (sim ? 'Simulated: ' : 'Robo decided ') + row.type + ' EUR ' + final + ' proposed by ' + row.proposed_by + ': ' + decision + (note ? ' (' + note.slice(0, 120) + ')' : ''), source: id, by: sim ? 'Simulated owner' : 'Robo', status: sim ? 'simulated' : 'active' });
   });
   // Whatever was decided, the other side always gets an answer from the responsible employee.
   const steps = ['Decision saved: ' + decision + '.'];
@@ -255,6 +260,7 @@ function replyToGuest_(row, decision, final, note, fast) {
 }
 
 function addInstruction_(agent, caseType, rule, evidence, status) {
+  lessonToBrain_(agent, caseType, rule, evidence, status || 'approved');
   const sh = ss_().getSheetByName('Lessons');
   append_('Lessons', { lesson_id: nextId_(sh, 'L-', 3), agent: agent || 'All', rule: rule, case_type: caseType || 'general',
     evidence: evidence || 'Owner instruction', status: status || 'approved', playbook_version: 'v1' });
@@ -290,6 +296,7 @@ function reviewLesson(id, status) {
   return locked_(function () {
     const l = getAll().Lessons.filter(function (x) { return x.lesson_id === id; })[0] || {};
     patch_('Lessons', 'lesson_id', id, { status: status });
+    if (status === 'approved') lessonToBrain_(l.agent || 'All', l.case_type, l.rule, l.evidence || 'Lesson ' + id + ' approved by Robo', 'approved');
     log_('', 'System', l.agent || 'All', 'Lesson ' + id + ' ' + status + (status === 'approved' ? ' and shared with ' + (l.agent || 'All') + ': ' : ': ') + String(l.rule || '').slice(0, 160), 'system');
     return getAll();
   });
@@ -332,16 +339,108 @@ function norm_(s) { return String(s || '').toLowerCase().normalize('NFD').replac
 
 function rows_(name) { return getAll()[name] || []; }
 
-function lessonsFor_(agent, text) {
+function lessonsFor_(agent, text) { return brainFor_(agent, text); }
+
+/* ---------- Brains: one Sheet tab per agent, loaded per case by relevance ---------- */
+const BRAINS = ['Emma', 'Daniel', 'Alice', 'Ben', 'Nora', 'Rob'];
+const BR_HEAD = ['entry_id', 'created', 'kind', 'situation', 'text', 'source', 'confirmed_by', 'status', 'uses', 'shared_from'];
+function brainSheet_(a) {
+  const name = 'Brain_' + a; let sh = ss_().getSheetByName(name);
+  if (!sh) { sh = ss_().insertSheet(name); sh.getRange(1, 1, 1, BR_HEAD.length).setValues([BR_HEAD]); sh.setFrozenRows(1); }
+  return sh;
+}
+function brainRead_(a) {
+  const key = 'br_' + a, cache = CacheService.getScriptCache(); let h = null;
+  try { h = cache.get(key); } catch (e) {}
+  if (h) return JSON.parse(h);
+  if (!ss_().getSheetByName('Brain_' + a)) return [];
+  const rows = readTab_('Brain_' + a);
+  try { cache.put(key, JSON.stringify(rows), 120); } catch (e) {}
+  return rows;
+}
+function brainAdd_(a, o) {
+  if (BRAINS.indexOf(a) < 0) return '';
+  const sh = brainSheet_(a), nt = norm_(o.text).replace(/\s+/g, ' ').trim();
+  const ex = brainRead_(a).filter(function (e) { return e.status !== 'retired' && norm_(e.text).replace(/\s+/g, ' ').trim() === nt; })[0];
+  if (ex) return ex.entry_id;
+  const id = 'BR-' + a[0] + '-' + ('000' + Math.max(sh.getLastRow(), 1)).slice(-3);
+  sh.appendRow([id, now_(), o.kind || 'rule', o.situation || '', o.text, o.source || '', o.by || 'Robo', o.status || 'active', 0, o.shared || '']);
+  try { CacheService.getScriptCache().remove('br_' + a); } catch (e) {}
+  return id;
+}
+function brainFor_(agent, text) {
+  if (BRAINS.indexOf(agent) < 0) return '';
   const words = norm_(text).split(/[^a-z]+/).filter(function (w) { return w.length > 3; });
-  const ls = rows_('Lessons').filter(function (l) { return l.status === 'approved' && (l.agent === agent || l.agent === 'All'); });
-  const scored = ls.map(function (l) {
-    const hay = norm_(l.rule + ' ' + l.case_type);
-    let s = 0; words.forEach(function (w) { if (hay.indexOf(w) >= 0) s++; });
-    return { l: l, s: s };
-  }).filter(function (x) { return x.s > 0 || x.l.case_type === 'general'; })
-    .sort(function (a, b) { return b.s - a.s; }).slice(0, 4);
-  return scored.map(function (x) { return '- ' + x.l.rule; }).join('\n');
+  const es = brainRead_(agent).filter(function (e) { return e.status === 'active'; });
+  const sc = es.map(function (e) {
+    const hay = norm_(e.text + ' ' + e.situation); let s0 = 0; words.forEach(function (w) { if (hay.indexOf(w) >= 0) s0++; });
+    if (e.situation === 'general' || e.kind === 'rule' && s0 === 0 && /^(general|all)$/i.test(e.situation)) s0 += 0.5;
+    return { e: e, s: s0 };
+  }).filter(function (x) { return x.s > 0; }).sort(function (a, b) { return b.s - a.s; }).slice(0, 5);
+  return sc.map(function (x) { return '- [' + x.e.kind + ', confirmed by ' + x.e.confirmed_by + '] ' + x.e.text; }).join('\n');
+}
+function lessonToBrain_(agent, ctype, rule, evidence, status) {
+  if (status !== 'approved' && status !== 'sim') return;
+  const by = /simulated/i.test(evidence || '') || status === 'sim' ? 'Simulated owner' : (/Nora/.test(evidence || '') ? 'Nora' : 'Robo');
+  const tgt = (!agent || agent === 'All') ? ['Emma', 'Daniel', 'Alice', 'Ben'] : [canon_(agent)];
+  tgt.forEach(function (a) { brainAdd_(a, { kind: /mistake|flag|review/i.test(evidence + ' ' + ctype) ? 'mistake' : 'rule', situation: ctype || 'general', text: rule, source: evidence, by: by, status: status === 'sim' ? 'simulated' : 'active', shared: (!agent || agent === 'All') ? 'All' : '' }); });
+}
+function getBrains() { const o = {}; BRAINS.forEach(function (a) { o[a] = brainRead_(a); }); return o; }
+function brainSave(agent, entryId, text, kind) {
+  text = String(text || '').trim().slice(0, 500); if (!text) throw new Error('Write the entry first.');
+  return locked_(function () {
+    if (entryId) { patch_('Brain_' + agent, 'entry_id', entryId, { text: text, kind: kind || 'rule', confirmed_by: 'Robo' }); try { CacheService.getScriptCache().remove('br_' + agent); } catch (e) {} }
+    else brainAdd_(agent, { kind: kind || 'rule', situation: 'general', text: text, source: 'Written by Robo', by: 'Robo' });
+    return getBrains();
+  });
+}
+function brainRetire(agent, entryId, status) {
+  return locked_(function () { patch_('Brain_' + agent, 'entry_id', entryId, { status: status === 'active' ? 'active' : 'retired' }); try { CacheService.getScriptCache().remove('br_' + agent); } catch (e) {} return getBrains(); });
+}
+function brainShare(agent, entryId, targets) {
+  return locked_(function () {
+    const e = brainRead_(agent).filter(function (x) { return x.entry_id === entryId; })[0]; if (!e) throw new Error('Entry not found.');
+    String(targets || 'Emma,Daniel,Alice,Ben').split(',').forEach(function (t) { t = t.trim(); if (t && t !== agent) brainAdd_(t, { kind: e.kind, situation: e.situation, text: e.text, source: 'Shared from ' + agent + ' (' + e.entry_id + ')', by: e.confirmed_by, shared: agent }); });
+    return getBrains();
+  });
+}
+/** Robo's quick feedback on a message or case goes straight into the right brain. */
+function addFeedback(agent, text, ref) {
+  text = String(text || '').trim().slice(0, 500); if (!text) throw new Error('Write the feedback first.');
+  agent = canon_(agent); if (BRAINS.indexOf(agent) < 0) agent = 'Emma';
+  return locked_(function () {
+    const D = getAll(); let sit = 'general';
+    if (ref) { const m = D.Chats.filter(function (x) { return x.msg_id === ref; })[0]; const f = flowFor_(D, (m ? m.text : '') + ' ' + text); if (f) sit = f.flow_id; }
+    brainAdd_(agent, { kind: 'feedback', situation: sit, text: text, source: 'Feedback from Robo' + (ref ? ' on ' + ref : ''), by: 'Robo' });
+    log_('', 'System', agent, 'Robo gave feedback to ' + agent + ': ' + text.slice(0, 120), 'system');
+    return getBrains();
+  });
+}
+/** Nora curates: merge duplicates, retire copies, report. Rule-based, no AI. */
+function curateBrains() {
+  return locked_(function () {
+    let merged = 0;
+    BRAINS.forEach(function (a) {
+      if (!ss_().getSheetByName('Brain_' + a)) return;
+      const seen = {}, es = brainRead_(a);
+      es.forEach(function (e) {
+        if (e.status === 'retired') return;
+        const k = norm_(e.text).replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(function (w) { return w.length > 3; }).sort().join(' ');
+        if (seen[k]) { patch_('Brain_' + a, 'entry_id', e.entry_id, { status: 'retired' }); merged++; } else seen[k] = e.entry_id;
+      });
+      try { CacheService.getScriptCache().remove('br_' + a); } catch (e) {}
+    });
+    if (merged) brainAdd_('Nora', { kind: 'pattern', situation: 'curation', text: 'Curation ' + now_() + ': retired ' + merged + ' duplicate entries across brains.', source: 'Nora curation', by: 'Nora' });
+    return { merged: merged, data: getBrains() };
+  });
+}
+/** One-time: copy approved lessons into the brains. */
+function migrateLessons() {
+  return locked_(function () {
+    let n = 0; getAll().Lessons.filter(function (l) { return l.status === 'approved'; }).forEach(function (l) { lessonToBrain_(l.agent, l.case_type, l.rule, l.evidence || 'Approved lesson ' + l.lesson_id, 'approved'); n++; });
+    BRAINS.forEach(function (a) { brainSheet_(a); });
+    return { copied: n, data: getBrains() };
+  });
 }
 
 /** Shared live case board: built from the Sheet on every request, so every employee knows what the others did. */
@@ -573,7 +672,8 @@ const SIM = {
 const SIM_LABELS = { wrongdates: 'Wrong booking dates', payment: 'Payment charged twice', extension: 'Extension request', noconfirm: 'No confirmation received', followup: 'Guest not answered (follow-up)', appliance: 'Appliance broken', plumbing: 'Plumbing / water', electric: 'Electricity', lock: 'Door lock / key box', random: 'Random mixed case', conflict: 'Conflict check', smooth: 'Smooth', issue: 'Issue', refund: 'Refund', angry: 'Angry guest', lockout: 'Night lockout', noise: 'Noisy neighbours', early: 'Early check-in / late check-out', double: 'Double booking', cancel: 'Cancellation request', damage: 'Damage and deposit', language: 'Albanian and English mixed', contractor: 'Contractor does not show up', heatwave: 'Heatwave, AC failure', discount: 'Discount request' };
 
 /** level: any key of SIM. Picks an in-house stay (or the given one) and plays the case with the agents. */
-function runScenario(level, bookingId, withOwner) {
+function runScenario(level, bookingId, withOwner) { return locked_(function () { return runScenario_(level, bookingId, withOwner); }); }
+function runScenario_(level, bookingId, withOwner) {
   if (level === 'conflict') return runConflict_();
   SIMMODE_ = true;
   const t0 = Date.now(), problems = [];
@@ -723,6 +823,11 @@ function closeCase_(x) {
   if (sh) locked_(function () {
     append_('CaseReports', { report_id: nextId_(sh, 'R-', 3), time: now_(), booking_id: b.booking_id, case_type: SIM_LABELS[x.level] || x.level, flow_id: fid, handled_by: owner + (c.kind === 'money' && c.issue ? ' + Daniel' : ''), seconds: secs, outcome: outcome + (x.ownerDec ? ' Simulated owner: ' + x.ownerDec : ''), quality: pr.length ? 'Problem: ' + pr.join('; ') : 'Smooth', suggestion: sug, sim: x.ownerOn ? 'simulated owner' : 'owner pending', cost_usd: Math.round((x.usd || 0) * 1e6) / 1e6 });
   });
+  try {
+    const hs = owner;
+    if (!pr.length && /^Closed/.test(outcome)) brainAdd_(hs, { kind: 'pattern', situation: fid || (c.cat || ''), text: (SIM_LABELS[x.level] || x.level) + ': handled smoothly, ended: ' + outcome.replace(/ Simulated owner.*$/, '').slice(0, 80), source: 'Case report', by: 'Nora', status: 'active' });
+    else if (pr.length && sug !== 'No change needed.') brainAdd_(hs, { kind: 'mistake', situation: fid || (c.cat || ''), text: (SIM_LABELS[x.level] || x.level) + ': ' + pr.join('; ') + '. ' + sug, source: 'Case report, found by rule check', by: 'Nora (rule check)' });
+  } catch (e) {}
   return 'Nora report: ' + outcome + ' ' + secs + ' s, ' + (pr.length ? 'problem: ' + pr.join('; ') : 'smooth') + '.';
 }
 function problems_(x, t) { x.problems.push(t); }
@@ -782,7 +887,7 @@ function reviewCases(useAI, n) {
   if (useAI) { try { out.reviewed = aiReview_(Math.min(Number(n) || 2, 4), out); } catch (e) { out.aiError = e.message; } }
   out.data = getAll(); return out;
 }
-function addLesson_(agent, ctype, rule, evidence, status) { const sh = ss_().getSheetByName('Lessons'); append_('Lessons', { lesson_id: nextId_(sh, 'L-', 3), agent: agent, rule: rule, case_type: ctype, evidence: evidence, status: status, playbook_version: 'v1' }); }
+function addLesson_(agent, ctype, rule, evidence, status) { lessonToBrain_(agent, ctype, rule, evidence, status); const sh = ss_().getSheetByName('Lessons'); append_('Lessons', { lesson_id: nextId_(sh, 'L-', 3), agent: agent, rule: rule, case_type: ctype, evidence: evidence, status: status, playbook_version: 'v1' }); }
 function aiReview_(n, out) {
   const D = getAll(), props = PropertiesService.getScriptProperties(), done = [];
   const cands = D.Bookings.filter(function (b) { return D.Chats.some(function (m) { return m.booking_id === b.booking_id && AGENTS.indexOf(m.sender) >= 0 && m.mode !== 'system'; }); }).reverse();

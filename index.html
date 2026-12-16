@@ -131,7 +131,7 @@ if (!(window.google && google.script && google.script.run)) {
 <script>
 {
 let D = null, view = 'Owner', emp = 'Alice', sel = '', propSel = '', guestSel = '', resFilter = '', resSearch = '';
-const VIEWS = ['Decisions', 'Notifications', 'Reports', 'Playbooks', 'Logic', 'Owner', 'Chats', 'Calendar', 'Reservations', 'Properties', 'Guests', 'Simulate'];
+const VIEWS = ['Decisions', 'Notifications', 'Reports', 'Playbooks', 'Brains', 'Logic', 'Owner', 'Chats', 'Calendar', 'Reservations', 'Properties', 'Guests', 'Simulate'];
 const EMPS = ['Emma', 'Daniel', 'Alice', 'Ben', 'Nora'];
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -262,7 +262,7 @@ function thread(bid) {
     const k = kindOf(m, prevStaff);
     if (k.cls === 'g') prevStaff = false; else if (k.cls === 'a' || k.cls === 'me') prevStaff = true;
     const text = m.mode === 'system' ? String(m.text).replace(/^Owner decision/, 'Robo decision') : m.text;
-    return `<div class="msg ${k.cls}"${k.col ? ` style="border-left:5px solid ${AGCOL[k.col] || '#999'}"` : ''}><small><b>${esc(k.who)}</b>${k.tag ? ' · ' + esc(k.tag) : ''} · ${esc(String(m.time).slice(5))}</small>${esc(text)}</div>`;
+    return `<div class="msg ${k.cls}"${k.col ? ` style="border-left:5px solid ${AGCOL[k.col] || '#999'}"` : ''}><small><b>${esc(k.who)}</b>${k.tag ? ' · ' + esc(k.tag) : ''} · ${esc(String(m.time).slice(5))}${STAFF.indexOf(m.sender) >= 0 && m.mode !== 'system' && m.recipient !== 'Owner' ? ` · <a href="#" data-fb="${esc(m.msg_id)}" data-ag="${esc(m.sender)}">Give feedback</a>` : ''}</small>${esc(text)}</div>`;
   }).join('') || '<p class="note">No messages yet.</p>';
   const p = b.chat_mode === 'person', def = defaultAs(bid);
   const opt = (arr, d) => arr.map(a => `<option value="${a === 'Robo' ? 'Owner' : a}"${a === d ? ' selected' : ''}>${a}</option>`).join('');
@@ -399,7 +399,7 @@ function reports() {
   const sims = (D.Lessons || []).filter(l => l.status === 'sim');
   return `<h2>Nora: how each case was handled</h2><p class="sample">One line per case: who handled it, how long it took, how it ended, what went wrong and what Nora suggests. ${R.length} cases so far: ${closed} closed, ${R.length - closed} open, ${bad} with problems. <button class="b" id="eodrep">Daily report and stuck cases</button> <button class="b" id="fupb">Follow up silent guests</button> <button class="b go" id="nrev">Run Nora's review now</button></p>
   <h3 style="margin:10px 0 6px">Review flags <span class="tag">${(D.ReviewFlags || []).filter(f => f.status === 'open').length} open</span><span class="tag">${(D.ReviewFlags || []).filter(f => f.status === 'confirmed').length} confirmed</span><span class="tag">${(D.ReviewFlags || []).filter(f => f.status === 'dismissed').length} dismissed</span></h3>${(D.ReviewFlags || []).slice().reverse().slice(0, 15).map(flagCard).join('') || '<p class="note">No flags yet. Nora checks every closure by rules and samples chats for wrong answers.</p>'}
-  <h3 style="margin:10px 0 6px">Cases not closed yet</h3>${D.Issues.filter(i => i.status !== 'closed').map(i => `<div class="card"><span class="tag">${esc(i.status)}</span><b>${esc(i.issue_id)}</b> ${esc(i.category)} · ${esc(i.booking_id)}<br><span class="note">${esc(i.summary)}</span><div class="btns">${i.status === 'scheduled' ? `<button class="b" data-cj="${esc(i.issue_id)}">Fix is done</button>` : ''}<button class="b" data-cc="${esc(i.issue_id)}">Close it myself</button><button class="b" data-open="${esc(i.booking_id)}">Open guest chat</button></div></div>`).join('') || '<p class="note">None.</p>'}
+  <h3 style="margin:10px 0 6px">Cases not closed yet</h3>${D.Issues.filter(i => i.status !== 'closed').map(i => `<div class="card"><span class="tag">${esc(i.status)}</span><b>${esc(i.issue_id)}</b> ${esc(i.category)} · ${esc(i.booking_id)}<br><span class="note">${esc(i.summary)}</span><div class="btns">${i.status === 'scheduled' ? `<button class="b" data-cj="${esc(i.issue_id)}">Fix is done</button>` : ''}<button class="b" data-fb="" data-fbref="${esc(i.issue_id)}" data-ag="Daniel">Give feedback</button><button class="b" data-cc="${esc(i.issue_id)}">Close it myself</button><button class="b" data-open="${esc(i.booking_id)}">Open guest chat</button></div></div>`).join('') || '<p class="note">None.</p>'}
   <div id="eodout" class="card" style="display:none"></div>
   ${R.slice(0, 40).map(r => `<div class="card"><span class="tag">${esc(r.case_type)}</span><span class="tag">${esc(r.handled_by)}</span><span class="tag">${esc(r.seconds)} s</span>${r.sim ? '<span class="tag">' + esc(r.sim) + '</span>' : ''} <b>${esc(r.booking_id)}</b> · ${esc(r.time)}<br><span class="note">${esc(r.outcome)}</span><br><span class="note">${/^Problem/.test(r.quality) ? '<b>' + esc(r.quality) + '</b>' : esc(r.quality)}</span><br><span class="note">Suggestion: ${esc(r.suggestion)}</span></div>`).join('') || '<p class="note">No case reports yet. Run a simulation.</p>'}
   <h3 style="margin:16px 0 6px">Notes from the simulated owner <span class="tag">${sims.length}</span></h3><p class="note">Kept apart from your approved lessons. Agents do not use them.</p>${sims.slice(-10).reverse().map(l => `<div class="note">${esc(l.agent)}: ${esc(l.rule)} <i>(${esc(l.evidence)})</i></div>`).join('')}`;
@@ -427,6 +427,22 @@ function logic() {
   <h3>Pages</h3>${T([['Page', 'Shows', 'Source'],
     ['Decisions', 'Everything waiting for you, safety, lessons', 'Approvals, Issues, Lessons'], ['Reports', 'Nora case lines, daily report, stuck cases', 'CaseReports'], ['Playbooks', 'How each situation is handled', 'Flows, Lessons'], ['Chats', 'One chat per stay', 'Chats'], ['Calendar / Reservations / Properties / Guests', 'The PMS data', 'Bookings, Units, Properties, Guests'], ['Simulate', 'Test cases, learning run, AI use today', 'SIM, Costs']])}
   <h3>Limits and what is not built yet</h3><p class="note">AI use is capped by dollars per day (about $0.80, which keeps a month under $25) and by calls (500); both counters are in UTC days and shown on Simulate. Not built: real messages to contractors, the 30-minute approval-wait reminder, timed 07:30 and 20:00 reports (they run when you ask or when this page is open), real WhatsApp.</p>`;
+}
+let BR = null, brAgent = 'Emma', FB = null;
+const BRAG = ['Emma', 'Daniel', 'Alice', 'Ben', 'Nora', 'Rob'];
+function loadBrains() { if (BR === 'loading') return; BR = BR || 'loading'; google.script.run.withSuccessHandler(r => { BR = r; render(); }).withFailureHandler(e => { BR = {}; toast(e.message, true); }).getBrains(); }
+function brains() {
+  if (!BR || BR === 'loading') { if (!BR) loadBrains(); return '<h2>Brains</h2><p class="note">Loading…</p>'; }
+  const es = (BR[brAgent] || []).slice().reverse(), act = es.filter(e => e.status === 'active').length;
+  return `<h2>Brains</h2><p class="sample">Each employee has its own tab in the Sheet (Brain_${esc(brAgent)}). Before answering, an employee loads only the few entries that match the case. Entries come from your lessons, feedback, decisions, confirmed flags and closed-case patterns. Entries marked "Simulated owner" are kept but not used until you promote them. <button class="b" id="bcur">Nora: curate (merge duplicates)</button> <button class="b" id="bmig">Copy approved lessons into brains</button></p>
+  <div class="btns">${BRAG.map(a => `<button class="b${a === brAgent ? ' go' : ''}" data-bag="${a}">${a}${a === 'Rob' ? ' (simulated owner)' : ''} <span class="tag">${(BR[a] || []).filter(e => e.status === 'active').length}</span></button>`).join('')}</div>
+  <div class="card"><b>Add an entry to ${esc(brAgent)}</b><textarea id="bnewt" placeholder="A rule, wording or example this employee should follow" style="margin:6px 0"></textarea><select id="bnewk"><option>rule</option><option>wording</option><option>feedback</option><option>mistake</option><option>pattern</option></select> <button class="b go" id="bnew">Save to ${esc(brAgent)}'s brain</button></div>
+  <h3 style="margin:12px 0 6px">${act} active of ${es.length} entries</h3>
+  ${es.map(e => `<div class="card" style="${e.status !== 'active' ? 'opacity:.6' : ''}"><span class="tag">${esc(e.kind)}</span><span class="tag">${esc(e.status)}</span><span class="tag">confirmed by ${esc(e.confirmed_by)}</span><span class="note">${esc(e.situation)} · ${esc(e.entry_id)} · ${esc(String(e.created).slice(0, 16))}${e.shared_from ? ' · shared from ' + esc(e.shared_from) : ''}</span><textarea id="bt-${esc(e.entry_id)}" style="margin-top:6px">${esc(e.text)}</textarea><div class="btns"><button class="b go" data-bsave="${esc(e.entry_id)}">Save edit</button><button class="b" data-bret="${esc(e.entry_id)}" data-st="${e.status === 'active' ? 'retired' : 'active'}">${e.status === 'active' ? 'Retire' : (e.status === 'simulated' ? 'Promote (use it)' : 'Reactivate')}</button><button class="b" data-bsh="${esc(e.entry_id)}">Share with the team</button></div><div class="note">${esc(e.source)}</div></div>`).join('') || '<p class="note">Empty. It fills as cases run and as you give feedback.</p>'}`;
+}
+function fbBox() {
+  if (!FB) return '';
+  return `<div class="card hot"><b>Feedback for the brain</b><br><label class="note">Employee <select id="fbag">${['Emma', 'Daniel', 'Alice', 'Ben', 'Nora'].map(a => `<option${a === FB.ag ? ' selected' : ''}>${a}</option>`).join('')}</select></label><textarea id="fbtxt" placeholder="What should they do differently, or keep doing? One clear sentence." style="margin:6px 0"></textarea><button class="b go" id="fbsave">Save to the brain</button> <button class="b" id="fbcancel">Cancel</button></div>`;
 }
 function playbooks() {
   const F = D.Flows || [];
@@ -475,6 +491,7 @@ const V = {
   Notifications: notifications,
   Reports: reports,
   Playbooks: playbooks,
+  Brains: brains,
   Logic: logic,
   Simulate: simulate,
   Chats() { return `<h2>Guest chats</h2><p class="note">One chat per guest for everything: guest messages, employees, events and Robo.</p>${chatList()}`; }
@@ -483,7 +500,7 @@ const V = {
 function render() {
   nav();
   const y = window.scrollY;
-  $('main').innerHTML = (S('data_mode') === 'SAMPLE' ? '<p class="sample">Simulated data. Simulated date: ' + esc(today()) + '.</p>' : '') + V[view]();
+  $('main').innerHTML = fbBox() + (S('data_mode') === 'SAMPLE' ? '<p class="sample">Simulated data. Simulated date: ' + esc(today()) + '.</p>' : '') + V[view]();
   const n = window.__n || {};
   $('emps').innerHTML = EMPS.map(v => `<button data-e="${v}" class="${v === emp && !$('wrap').classList.contains('col') ? 'on' : ''}">${v}${n[v] ? `<span class="n">${n[v]}</span>` : ''}</button>`).join('');
   $('side').innerHTML = todoCard(emp) + V[emp]();
@@ -492,7 +509,7 @@ function render() {
 }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-v],[data-e],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],[data-askc],#seed,#eod,#insadd,#eodrep,#fupb,#nrev,#markread,[data-fl],[data-cj],[data-cc]'); if (!t) return;
+  const t = e.target.closest('[data-v],[data-e],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],[data-askc],#seed,#eod,#insadd,#eodrep,#fupb,#nrev,#markread,#bcur,#bmig,#bnew,#fbsave,#fbcancel,[data-bag],[data-bsave],[data-bret],[data-bsh],[data-fb],[data-fl],[data-cj],[data-cc]'); if (!t) return;
   const ds = t.dataset;
   if (ds.v) { view = ds.v; render(); }
   else if (ds.e) { const w = $('wrap'), shut = w.classList.contains('col'); if (!shut && emp === ds.e) { w.classList.add('col'); $('dvb').textContent = '◀'; } else { w.classList.remove('col'); $('dvb').textContent = '▶'; } try { localStorage.setItem('bba_col', w.classList.contains('col') ? '1' : '0'); } catch (x) {} emp = ds.e; picked = ds.e; render(); }
@@ -510,6 +527,16 @@ document.addEventListener('click', e => {
   else if (ds.askc) { askInChat(ds.askc); }
   else if (t.id === 'seed') { toast('Adding demo data…'); call('seedMore'); }
   else if (t.id === 'eodrep') { toast('Nora is counting…'); google.script.run.withSuccessHandler(r => { D = r.data; render(); const el = $('eodout'); if (el) { el.style.display = 'block'; el.innerHTML = '<b>' + esc(r.report) + '</b><br>' + (r.stuck.length ? 'Stuck or waiting (Alice):<br>' + r.stuck.map(x => esc(x)).join('<br>') : 'No stuck cases.'); } }).withFailureHandler(er => toast(er.message, true)).endOfDay(false); }
+  else if (t.dataset.fb !== undefined) { e.preventDefault(); FB = { ref: t.dataset.fb, ag: t.dataset.ag || 'Emma' }; render(); window.scrollTo(0, 0); }
+  else if (t.id === 'fbcancel') { FB = null; render(); }
+  else if (t.id === 'fbsave') { const tx = $('fbtxt').value, ag = $('fbag').value, rf = FB.ref; google.script.run.withSuccessHandler(r => { BR = r; FB = null; render(); toast('Saved to ' + ag + "'s brain."); }).withFailureHandler(er => toast(er.message, true)).addFeedback(ag, tx, rf); }
+  else if (t.dataset.bag) { brAgent = t.dataset.bag; render(); }
+  else if (t.id === 'bcur') { toast('Nora is curating…'); google.script.run.withSuccessHandler(r => { BR = r.data; render(); toast('Retired ' + r.merged + ' duplicates.'); }).withFailureHandler(er => toast(er.message, true)).curateBrains(); }
+  else if (t.id === 'bmig') { google.script.run.withSuccessHandler(r => { BR = r.data; render(); toast('Copied ' + r.copied + ' approved lessons.'); }).withFailureHandler(er => toast(er.message, true)).migrateLessons(); }
+  else if (t.id === 'bnew') { google.script.run.withSuccessHandler(r => { BR = r; render(); toast('Saved.'); }).withFailureHandler(er => toast(er.message, true)).brainSave(brAgent, '', $('bnewt').value, $('bnewk').value); }
+  else if (t.dataset.bsave) { google.script.run.withSuccessHandler(r => { BR = r; render(); toast('Saved.'); }).withFailureHandler(er => toast(er.message, true)).brainSave(brAgent, t.dataset.bsave, $('bt-' + t.dataset.bsave).value, ''); }
+  else if (t.dataset.bret) { google.script.run.withSuccessHandler(r => { BR = r; render(); }).withFailureHandler(er => toast(er.message, true)).brainRetire(brAgent, t.dataset.bret, t.dataset.st); }
+  else if (t.dataset.bsh) { google.script.run.withSuccessHandler(r => { BR = r; render(); toast('Shared with the team.'); }).withFailureHandler(er => toast(er.message, true)).brainShare(brAgent, t.dataset.bsh, ''); }
   else if (t.id === 'markread') { const E = events(); try { localStorage.setItem('bba_seen', E.length ? String(E[0].t) : ''); } catch (x) {} render(); }
   else if (t.id === 'nrev') { toast('Nora is reviewing…'); google.script.run.withSuccessHandler(r => { D = r.data; render(); toast('Reviewed ' + r.reviewed + ' chats, reopened ' + r.reopened.length + ' cases, ' + r.flagged.length + ' new flags.' + (r.aiError ? ' (' + r.aiError + ')' : '')); }).withFailureHandler(er => toast(er.message, true)).reviewCases(true, 3); }
   else if (t.dataset.fl) { google.script.run.withSuccessHandler(r => { D = r; render(); toast('Done.'); }).withFailureHandler(er => toast(er.message, true)).flagAction(t.dataset.id, t.dataset.fl); }
