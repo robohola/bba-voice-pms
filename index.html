@@ -100,6 +100,7 @@ td{border-bottom:1px solid var(--line);padding:6px;vertical-align:top}
     <select id="to" aria-label="Agent"><option>Arta</option><option>Elira</option><option>Dritan</option><option>Besi</option><option>Nora</option></select>
     <input id="txt" placeholder="Type, or switch the mic on and say: Dritan, what is going on?" aria-label="Message">
     <button class="b go" id="send">Send</button>
+    <button class="b" id="stop" title="Stop the agent talking (Esc)">Stop talking (Esc)</button>
     <button class="b" id="pause">Pause all agents</button>
   </div>
   <div id="heard"></div>
@@ -315,7 +316,7 @@ function render() {
   $('main').innerHTML = (S('data_mode') === 'SAMPLE' ? '<p class="sample">Simulated data. Simulated date: ' + esc(today()) + '.</p>' : '') + V[view]();
   const n = window.__n || {};
   $('emps').innerHTML = EMPS.map(v => `<button data-e="${v}" class="${v === emp && !$('wrap').classList.contains('col') ? 'on' : ''}">${v}${n[v] ? `<span class="n">${n[v]}</span>` : ''}</button>`).join('');
-  $('side').innerHTML = '<h2>' + emp + '</h2>' + V[emp]();
+  $('side').innerHTML = todoCard(emp) + V[emp]();
   window.scrollTo(0, y);
 }
 
@@ -489,7 +490,47 @@ $('txt').addEventListener('keydown', e => { if (e.key === 'Enter') $('send').cli
 $('pause').onclick = () => call('setPaused', !paused());
 google.script.run.withSuccessHandler(r => { D = r; render(); })
   .withFailureHandler(e => { $('main').textContent = 'Could not load the Sheet: ' + (e.message || e); }).getAll();
+
+/* ---------- employee behaviour in code (no AI calls): stop talking, to-do list, guest-reply alerts ---------- */
+function stopSpeech() {
+  try { speechSynthesis.cancel(); } catch (x) {}
+  if (curAudio) { try { curAudio.pause(); } catch (x) {} }
+  const was = speaking; speaking = false;
+  if (was) $('heard').textContent = 'Stopped. I am listening.';
+  resume();
 }
+$('stop').onclick = stopSpeech;
+document.addEventListener('keydown', e => { if (e.key === 'Escape') stopSpeech(); });
+$('txt').addEventListener('input', () => { if (speaking) stopSpeech(); });
+$('send').addEventListener('mousedown', () => { if (speaking) stopSpeech(); });
+function todoCard(agent) {
+  if (!D) return '';
+  const items = [];
+  const gname = bid => { const b = D.Bookings.find(x => x.booking_id === bid) || {}, g = D.Guests.find(x => x.guest_id === b.guest_id) || {}; return g.name || bid; };
+  const lastBy = {};
+  D.Chats.forEach(m => { if (m.booking_id) lastBy[m.booking_id] = m; });
+  Object.keys(lastBy).forEach(k => { const m = lastBy[k]; if (m.recipient === 'Guest' && m.sender === agent) items.push('Waiting for ' + gname(k) + ' to reply to my message.'); });
+  const appr = D.Approvals.filter(a => a.status === 'waiting' && (agent === 'Arta' || a.proposed_by === agent));
+  appr.forEach(a => items.push('Waiting for your decision: ' + a.approval_id + ' ' + a.type + ' EUR ' + a.amount_eur + '.'));
+  if (agent === 'Dritan' || agent === 'Arta') {
+    D.Issues.filter(i => i.status !== 'closed').forEach(i => items.push('Open issue ' + i.issue_id + ' (' + i.urgency + '): ' + i.summary));
+    D.Jobs.filter(j => j.status !== 'done').forEach(j => items.push('Job ' + j.job_id + ' ' + j.type + ' ' + j.slot + ' (' + j.status + ')'));
+  }
+  if (agent === 'Arta') { const aw = Object.keys(lastBy).filter(k => lastBy[k].recipient === 'Guest').length; if (aw) items.push(aw + ' guest follow-up(s) waiting for a reply.'); }
+  return '<div class="card" style="margin:0 0 10px"><h3 style="margin:0 0 4px">' + esc(agent) + ' · my to-do</h3>' + (items.length ? '<ul style="margin:0;padding-left:18px">' + items.slice(0, 8).map(t => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '<p class="note" style="margin:0">Nothing open.</p>') + '</div>';
+}
+let seenChats = null;
+function pollReplies() {
+  if (document.hidden || busy) return;
+  google.script.run.withSuccessHandler(r => {
+    const old = seenChats; seenChats = r.Chats.length; if (old === null) { D = r; return; }
+    const fresh = r.Chats.slice(old).filter(m => EMPS.indexOf(m.recipient) >= 0 && EMPS.indexOf(m.sender) < 0 && m.sender !== 'Owner');
+    D = r; if (fresh.length) render();
+    if (fresh.length) { const m = fresh[fresh.length - 1], msg = m.sender + ' replied to ' + m.recipient + ': ' + String(m.text).slice(0, 140); toast(msg); if ($('vo').checked && !speaking) speak(m.sender + ' replied to me. ' + String(m.text).slice(0, 140), m.recipient); }
+  }).withFailureHandler(() => {}).getAll();
+}
+setInterval(pollReplies, 60000);
+google.script.run.withSuccessHandler(r => { seenChats = r.Chats.length; }).getAll();
 
 /* resizable split: drag the divider, or collapse the employees panel */
 (function () {
@@ -505,6 +546,7 @@ google.script.run.withSuccessHandler(r => { D = r; render(); })
   });
   btn.onclick = () => { const c = wrap.classList.toggle('col'); btn.textContent = c ? '◀' : '▶'; btn.title = c ? 'Show employees' : 'Hide employees'; try { localStorage.setItem('bba_col', c ? '1' : '0'); } catch (x) {} };
 })();
+}
 </script>
 </body>
 </html>
