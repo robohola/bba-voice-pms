@@ -5,7 +5,7 @@
  */
 const SHEET_ID = '1jkeubsv8jUjJeyXkOM2HNbhY60HnAm6J-w4ZbI-WdSg';
 const TABS = ['Properties', 'Units', 'Guests', 'Bookings', 'Chats', 'Issues', 'Jobs', 'Approvals',
-  'Contractors', 'Scores', 'Lessons', 'Playbooks', 'Costs', 'Settings', 'Rates', 'Reviews', 'Flows', 'CaseReports', 'ReviewFlags'];
+  'Contractors', 'Scores', 'Lessons', 'Playbooks', 'Costs', 'Settings', 'Rates', 'Reviews', 'Flows', 'CaseReports', 'ReviewFlags', 'Feedback', 'Collaborators'];
 const SIMOWNER = 'Rob (simulated owner)';
 var SIMMODE_ = false;
 const OWNER = 'Owner';
@@ -17,14 +17,22 @@ function setupApiToken() {
   if (!p.getProperty('API_TOKEN')) p.setProperty('API_TOKEN', Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, ''));
   return 'API token is set (' + p.getProperty('API_TOKEN').length + ' characters)';
 }
-var API_FNS_ = { getAll: 1, askAgent: 1, speakEL: 1, decideApproval: 1, addInstruction: 1, setChatMode: 1, setPaused: 1, setSimDate: 1, reviewLesson: 1, sendAsPerson: 1, runScenario: 1, endOfDay: 1, runBatch: 1, runConflict: 1, followUpSilent: 1, repairState: 1, reviewCases: 1, cleanChats: 1, getBrains: 1, brainSave: 1, brainRetire: 1, brainShare: 1, addFeedback: 1, curateBrains: 1, migrateLessons: 1, flagAction: 1, completeJob: 1, guestConfirmed: 1, migrateNames: 1, seedMore: 1, wfGuestSays: 1, wfFixDone: 1, wfRunScenario: 1, wfRunSet: 1, wfScenarios: 1 };
+var API_FNS_ = { getAll: 1, askAgent: 1, speakEL: 1, decideApproval: 1, addInstruction: 1, setChatMode: 1, setPaused: 1, setSimDate: 1, reviewLesson: 1, sendAsPerson: 1, runScenario: 1, endOfDay: 1, runBatch: 1, runConflict: 1, followUpSilent: 1, repairState: 1, reviewCases: 1, cleanChats: 1, getBrains: 1, brainSave: 1, brainRetire: 1, brainShare: 1, addFeedback: 1, curateBrains: 1, migrateLessons: 1, flagAction: 1, completeJob: 1, guestConfirmed: 1, migrateNames: 1, seedMore: 1, wfGuestSays: 1, wfFixDone: 1, wfRunScenario: 1, wfRunSet: 1, wfScenarios: 1, whoami: 1, collabSubmit: 1, collabMine: 1, collabCreate: 1, collabSet: 1, feedbackSet: 1 };
+var COLLAB_FNS_ = { whoami: 1, getAll: 1, getBrains: 1, wfScenarios: 1, wfGuestSays: 1, wfRunScenario: 1, wfRunSet: 1, collabSubmit: 1, collabMine: 1 };
+var COLLAB_ = null;
 function doPost(e) {
   let out;
   try {
     const b = JSON.parse(e.postData.contents), t = apiToken_();
-    if (!t || b.token !== t) throw new Error('Not allowed');
-    if (!API_FNS_[b.fn]) throw new Error('Unknown function');
-    out = { ok: true, result: this[b.fn].apply(null, b.args || []) };
+    let c = null;
+    if (!t || b.token !== t) { c = collabByToken_(b.token); if (!c) throw new Error('Not allowed'); }
+    if (c ? !COLLAB_FNS_[b.fn] : !API_FNS_[b.fn]) throw new Error(c ? 'Not available with collaborator access' : 'Unknown function');
+    COLLAB_ = c;
+    let args = b.args || [];
+    if (c) { args = collabArgs_(b.fn, args); collabQuota_(c, b.fn, args); }
+    let res = this[b.fn].apply(null, args);
+    if (c) res = collabAfter_(b.fn, args, res);
+    out = { ok: true, result: res };
   } catch (er) { out = { ok: false, error: String(er.message || er) }; }
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
@@ -81,6 +89,7 @@ function getAll() {
     MEMO_ = JSON.stringify(out);
   }
   const res = JSON.parse(MEMO_);
+  (res.Collaborators || []).forEach(function (c) { delete c.token_hash; });
   (function () { const pr = PropertiesService.getScriptProperties(), dy = Utilities.formatDate(new Date(), 'Etc/UTC', 'yyyy-MM-dd'); res.usage = { calls: Number(pr.getProperty('calls_' + dy) || 0), usd: Number(pr.getProperty('usd_' + dy) || 0), capCalls: Number(setting_('daily_call_cap', 500)), capUsd: Number(setting_('daily_spend_cap_usd', 0.8)) }; })();
   res.simRuns = Number(PropertiesService.getScriptProperties().getProperty('simruns_' + Utilities.formatDate(new Date(), 'Etc/UTC', 'yyyy-MM-dd')) || 0);
   return res;
@@ -1537,3 +1546,92 @@ function wfRunSet(ids) {
   return { results: out, data: getAll() };
 }
 function wfScenarios() { return WF_SCEN; }
+
+
+/* ================= COLLABORATORS v27 =================
+ * A collaborator opens the page with a personal secret link. The link carries a token; only its SHA-256 hash is stored in the Collaborators tab.
+ * With that token the server allows only COLLAB_FNS_: read everything, run simulated tests (marked [sim], limited per day), write ideas and feedback.
+ * Settings, keys, approvals, sending as a person, instructions and brains editing are never reachable. Robo can switch a link off at any time.
+ */
+const FB_KINDS_ = ['Idea', 'Feedback', 'Way of working', 'Problem'];
+function safeCell_(v, n) { v = String(v == null ? '' : v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').slice(0, n || 200); return /^[=+\-@]/.test(v) ? "'" + v : v; }
+function hashTok_(t) { return 'h' + Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(t)).map(function (x) { return ('0' + (x < 0 ? x + 256 : x).toString(16)).slice(-2); }).join(''); }
+function tabCached_(name) {
+  const c = CacheService.getScriptCache(), h = c.get('ga_' + name);
+  if (h) return JSON.parse(h);
+  const v = readTab_(name); try { c.put('ga_' + name, JSON.stringify(v), 60); } catch (e) {}
+  return v;
+}
+function collabByToken_(token) {
+  token = String(token || ''); if (!/^[a-f0-9]{40,80}$/.test(token)) return null;
+  const h = hashTok_(token), r = tabCached_('Collaborators').filter(function (x) { return String(x.token_hash) === h && String(x.status) === 'active'; })[0];
+  return r || null;
+}
+function utcDay_() { return Utilities.formatDate(new Date(), 'Etc/UTC', 'yyyy-MM-dd'); }
+function collabArgs_(fn, a) {
+  if (fn === 'wfGuestSays') return [String(a[0] || ''), String(a[1] || '').slice(0, 400), { sim: true }];
+  if (fn === 'wfRunScenario') return [String(a[0] || ''), ''];
+  if (fn === 'wfRunSet') return [(a[0] || []).slice(0, 3).map(String)];
+  if (fn === 'collabSubmit') return [a[0], a[1], a[2], a[3]];
+  return [];
+}
+function collabQuota_(c, fn, args) {
+  const n = fn === 'wfRunSet' ? Math.max(1, args[0].length) : (fn === 'wfGuestSays' || fn === 'wfRunScenario') ? 1 : 0;
+  if (!n) return;
+  const lim = Number(setting_('collab_daily_runs', 6)), day = utcDay_(), used = String(c.runs_day) === day ? Number(c.runs_count || 0) : 0;
+  if (used + n > lim) throw new Error('Daily test limit reached (' + lim + ' simulated tests a day). Reading, ideas and feedback are still open.');
+  locked_(function () { patch_('Collaborators', 'collab_id', c.collab_id, { runs_day: day, runs_count: used + n }); });
+}
+function stripCollab_(x) { if (x && typeof x === 'object') { delete x.Collaborators; delete x.Feedback; if (x.data) stripCollab_(x.data); } return x; }
+function collabAfter_(fn, args, res) {
+  if (fn === 'wfGuestSays') {
+    try { const bid = args[0], D = getAll(); D.Approvals.filter(function (a) { return a.booking_id === bid && a.status === 'waiting' && String(a.reason).indexOf('[sim]') === 0; }).forEach(function (a) { simOwnerDecide_(a.approval_id); }); res.data = getAll(); } catch (e) {}
+  }
+  return stripCollab_(res);
+}
+function whoami() {
+  if (!COLLAB_) return { role: 'owner', label: 'Robo' };
+  const lim = Number(setting_('collab_daily_runs', 6)), used = String(COLLAB_.runs_day) === utcDay_() ? Number(COLLAB_.runs_count || 0) : 0;
+  return { role: 'collab', label: COLLAB_.label, limit: lim, used: used };
+}
+function collabSubmit(kind, text, page, ref) {
+  kind = FB_KINDS_.indexOf(kind) >= 0 ? kind : 'Feedback';
+  text = String(text || '').trim(); if (text.length < 3) throw new Error('Write a few words first.'); if (text.length > 1500) throw new Error('Please keep it under 1500 characters.');
+  const who = COLLAB_ ? COLLAB_.label : 'Robo', email = COLLAB_ ? COLLAB_.email : '';
+  return locked_(function () {
+    const day = now_().slice(0, 10), mine = tabCached_('Feedback').filter(function (f) { return f.from === who && String(f.created).slice(0, 10) === day; }).length;
+    if (mine >= 30) throw new Error('That is plenty for today. Robo will read what you sent.');
+    const sh = ss_().getSheetByName('Feedback'), id = nextId_(sh, 'F-', 3);
+    append_('Feedback', { fb_id: id, created: now_(), from: safeCell_(who, 60), email: safeCell_(email, 80), kind: kind, page: safeCell_(page, 60), ref: safeCell_(ref, 40), text: safeCell_(text, 1500), status: 'new' });
+    return { id: id, mine: collabMine() };
+  });
+}
+function collabMine() {
+  const who = COLLAB_ ? COLLAB_.label : 'Robo';
+  return tabCached_('Feedback').filter(function (f) { return f.from === who; }).slice(-50).reverse().map(function (f) { return { fb_id: f.fb_id, created: f.created, kind: f.kind, page: f.page, text: f.text, status: f.status }; });
+}
+function collabCreate(label, email) {
+  label = String(label || '').trim().slice(0, 60); if (!label) throw new Error('Give the collaborator a name or label.');
+  email = String(email || '').trim().slice(0, 80); if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('That email does not look right.');
+  const token = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').slice(0, 48);
+  return locked_(function () {
+    const sh = ss_().getSheetByName('Collaborators'), id = nextId_(sh, 'C-', 2);
+    append_('Collaborators', { collab_id: id, label: safeCell_(label, 60), email: safeCell_(email, 80), token_hash: hashTok_(token), status: 'active', created: now_(), runs_count: 0 });
+    return { id: id, link: 'https://robohola.github.io/bba-voice-pms/#k=' + token, data: getAll() };
+  });
+}
+function collabSet(id, status) {
+  if (['active', 'off'].indexOf(status) < 0) throw new Error('Unknown status.');
+  return locked_(function () { patch_('Collaborators', 'collab_id', id, { status: status }); return { steps: [status === 'off' ? 'Link switched off. It stops working now.' : 'Link switched on.'], data: getAll() }; });
+}
+function feedbackSet(id, status, note, agent) {
+  if (['new', 'seen', 'accepted', 'dismissed'].indexOf(status) < 0) throw new Error('Unknown status.');
+  return locked_(function () {
+    const f = getAll().Feedback.filter(function (x) { return x.fb_id === id; })[0]; if (!f) throw new Error('Not found.');
+    const steps = [], patchO = { status: status, owner_note: safeCell_(note, 400), handled_at: now_() };
+    agent = canon_(agent);
+    if (status === 'accepted' && BRAINS.indexOf(agent) >= 0) { const e = brainAdd_(agent, { kind: 'feedback', situation: 'general', text: String(f.text).replace(/^'/, '').slice(0, 500), source: f.kind + ' from ' + f.from + ' (' + id + '), accepted by Robo', by: 'Robo' }); patchO.lesson_agent = agent; steps.push('Saved into ' + agent + "'s brain (" + e + ').'); }
+    patch_('Feedback', 'fb_id', id, patchO);
+    return { steps: steps.length ? steps : ['Saved.'], data: getAll() };
+  });
+}

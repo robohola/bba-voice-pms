@@ -86,6 +86,14 @@ details.old>summary{cursor:pointer;font-weight:700;margin:8px 0;color:var(--mute
 .cal .c{height:24px;border-radius:3px;background:var(--sim)}
 .cal .c.in{background:var(--blue)}.cal .c.out{background:#9aa9c7}.cal .c.fut{background:#7aa7ff}.cal .c.today{outline:2px solid var(--acc)}
 .chips span{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:1px 10px;margin:0 4px 4px 0;background:#fff;font-size:13px}
+#fbfab{position:fixed;left:12px;bottom:84px;z-index:7;background:var(--acc);color:#fff;border:0;border-radius:20px;padding:10px 16px;font:700 14px Arial;cursor:pointer;box-shadow:0 2px 8px #0004}
+.ro #fbfab{bottom:14px}
+#fbmodal{position:fixed;inset:0;background:#0007;z-index:20;display:none;align-items:center;justify-content:center}
+#fbmodal .box{background:#fff;border-radius:12px;padding:16px;width:min(560px,94vw);max-height:90vh;overflow:auto}
+#fbmodal textarea{width:100%;min-height:120px;margin:6px 0}
+.ro #cmd,.ro #pause,.ro [data-a],.ro [data-l],.ro [data-mode],.ro [data-send],.ro [data-askc],.ro #insadd,.ro [data-fl],.ro [data-cj],.ro [data-cc],.ro #fupb,.ro #bnew,.ro [data-bsave],.ro [data-bret],.ro [data-bsh],.ro #bcur,.ro #bmig,.ro #nrev,.ro #eod,.ro #eodrep,.ro #seed,.ro [data-run],.ro [data-batch],.ro [data-day]{display:none!important}
+.ro .rolenote{display:block}
+.rolenote{display:none;background:#e8f0fb;border:1px solid var(--blue);border-radius:8px;padding:8px 12px;margin:0 0 10px;font-size:14px}
 #cmd{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:2px solid var(--ink);padding:8px 16px;z-index:6}
 #cmd .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 #cmd input#txt{flex:1 1 220px}
@@ -116,6 +124,12 @@ details.old>summary{cursor:pointer;font-weight:700;margin:8px 0;color:var(--mute
   <div id="heard"></div>
   <div id="say"></div>
 </div>
+<button id="fbfab" title="Send an idea or feedback to Robo">Give feedback</button>
+<div id="fbmodal" role="dialog" aria-label="Give feedback"><div class="box"><h3>Idea or feedback for Robo</h3>
+<label class="note">Type <select id="fbm-kind"><option>Idea</option><option selected>Feedback</option><option>Way of working</option><option>Problem</option></select></label>
+<span class="note" id="fbm-where"></span>
+<textarea id="fbm-text" placeholder="What did you notice, what would you change, or how should the team work? A few clear sentences are enough."></textarea>
+<div><button class="b go" id="fbm-send">Send</button> <button class="b" id="fbm-close">Cancel</button></div></div></div>
 <div id="toast"></div>
 <script>
 // Hosted mode: the page runs on its own site (so the microphone works) and talks to the PMS engine with a secret key.
@@ -141,6 +155,18 @@ const NAVG = [['Today', ['Owner', 'Decisions', 'Notifications']], ['Guests and s
 const VIEWS = [].concat(...NAVG.map(g => g[1])), VLABEL = { Owner: 'Overview', Reports: 'Cases and reviews' }, lastIn = {};
 const groupOf = v => (NAVG.find(g => g[1].indexOf(v) >= 0) || NAVG[0])[0];
 const EMPS = ['Emma', 'Daniel', 'Alice', 'Ben', 'Nora'];
+let ROLE = { role: 'owner' }, CFL = null, CFD = { kind: 'Idea', text: '' }, NEWLINK = null, FBF = 'new';
+const FBKINDS = ['Idea', 'Feedback', 'Way of working', 'Problem'];
+const newFb = () => (D && D.Feedback ? D.Feedback.filter(f => f.status === 'new').length : 0);
+function applyRole(r) {
+  ROLE = r || ROLE;
+  if (ROLE.role === 'collab') {
+    document.body.classList.add('ro');
+    NAVG[0] = ['Today', ['Collaborate', 'Owner', 'Notifications']]; VLABEL.Collaborate = 'Ideas and feedback';
+    if (view === 'Owner' || view === 'Decisions') view = 'Collaborate';
+  } else if (!NAVG[2][1].includes('Feedback')) { NAVG[2][1].push('Feedback'); VLABEL.Feedback = 'Feedback inbox'; }
+  render();
+}
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const S = k => (D.Settings.find(r => r.key === k) || {}).value;
@@ -189,8 +215,8 @@ const G2 = id => { const b = booking(id); return b ? '· ' + label(b) : ''; };
 function nav() {
   const n = { Alice: waiting().length, Nora: D.Lessons.filter(l => l.status === 'proposed').length };
   const nd = decisionCount();
-  const cur = groupOf(view), cnt = { Today: nd + unreadN(), 'Guests and stays': 0, Team: 0, Background: 0, Simulation: 0 };
-  $('nav').innerHTML = '<div class="gtop">' + NAVG.map(g => `<button data-grp="${g[0]}" class="${g[0] === cur ? 'on' : ''}">${g[0]} ${g[0] === cur ? '▾' : '▸'}${cnt[g[0]] ? '<span class="nbdg">' + cnt[g[0]] + '</span>' : ''}</button>`).join('') + '</div><div class="gsub">' + (NAVG.find(g => g[0] === cur)[1]).map(v => `<button data-v="${v}" class="${v === view ? 'on' : ''}">${VLABEL[v] || v}${v === 'Decisions' && nd ? '<span class="nbdg">' + nd + '</span>' : ''}${v === 'Notifications' && unreadN() ? '<span class="nbdg">' + unreadN() + '</span>' : ''}</button>`).join('') + '</div>';
+  const cur = groupOf(view), cnt = { Today: nd + unreadN(), 'Guests and stays': 0, Team: newFb(), Background: 0, Simulation: 0 };
+  $('nav').innerHTML = '<div class="gtop">' + NAVG.map(g => `<button data-grp="${g[0]}" class="${g[0] === cur ? 'on' : ''}">${g[0]} ${g[0] === cur ? '▾' : '▸'}${cnt[g[0]] ? '<span class="nbdg">' + cnt[g[0]] + '</span>' : ''}</button>`).join('') + '</div><div class="gsub">' + (NAVG.find(g => g[0] === cur)[1]).map(v => `<button data-v="${v}" class="${v === view ? 'on' : ''}">${VLABEL[v] || v}${v === 'Decisions' && nd ? '<span class="nbdg">' + nd + '</span>' : ''}${v === 'Feedback' && newFb() ? '<span class="nbdg">' + newFb() + '</span>' : ''}${v === 'Notifications' && unreadN() ? '<span class="nbdg">' + unreadN() + '</span>' : ''}</button>`).join('') + '</div>';
   document.title = (nd ? '(' + nd + ') ' : '') + 'Berat PMS';
   window.__n = n;
   $('ban').style.display = paused() ? 'block' : 'none';
@@ -514,7 +540,34 @@ function simulate() {
   <div class="note" style="margin-top:6px">AI today: ${D.usage ? D.usage.calls + ' of ' + D.usage.capCalls + ' calls, about $' + D.usage.usd.toFixed(3) + ' of $' + D.usage.capUsd : '?'}. All time: ${calls} calls, about $${cost.toFixed(4)} (estimate). Old daily cap ${esc(S('daily_call_cap') || 60)} calls, $${esc(S('daily_spend_cap_usd') || 1)}.</div></div>`;
 }
 
+function collabView() {
+  if (CFL === null) { CFL = 'loading'; google.script.run.withSuccessHandler(r => { CFL = r; render(); }).withFailureHandler(() => { CFL = []; }).collabMine(); }
+  const mine = Array.isArray(CFL) ? CFL : [], u = ROLE.limit ? ` You have used ${ROLE.used || 0} of ${ROLE.limit} simulated tests today.` : '';
+  return `<h2>Ideas and feedback</h2><div class="rolenote"><b>Your access:</b> you can read every page, run simulated tests (Simulation page, or "Guest says (test)" in a chat) and send ideas. Nothing you do reaches a real guest, and you cannot change settings, decisions or money.${esc(u)}</div>
+  <div class="card hot"><b>Write an idea, feedback or a better way of working</b><br>
+  <label class="note">Type <select id="cf-kind">${FBKINDS.map(k => `<option${k === CFD.kind ? ' selected' : ''}>${k}</option>`).join('')}</select></label>
+  <label class="note">About page <select id="cf-page">${['', ...VIEWS].map(v => `<option value="${v}">${v ? esc(VLABEL[v] || v) : 'General'}</option>`).join('')}</select></label>
+  <textarea id="cf-text" placeholder="What did you notice, what would you change, how should the team work?" style="margin:6px 0;min-height:110px">${esc(CFD.text)}</textarea>
+  <button class="b go" id="cf-send">Send to Robo</button> <span class="note">Saved to a Sheet that Robo checks later.</span></div>
+  <h3 style="margin:12px 0 6px">What you sent (${mine.length})</h3>
+  ${CFL === 'loading' ? '<p class="note">Loading…</p>' : mine.map(f => `<div class="card"><span class="tag">${esc(f.kind)}</span><span class="tag">${f.status === 'new' ? 'sent' : esc(f.status)}</span><span class="note">${esc(f.page || 'General')} · ${esc(String(f.created).slice(0, 16))}</span><br>${esc(f.text)}</div>`).join('') || '<p class="note">Nothing yet.</p>'}`;
+}
+const AGOPT = a => `<option value="">No brain entry</option>${EMPS.map(x => `<option${x === a ? ' selected' : ''}>${x}</option>`).join('')}`;
+function feedbackView() {
+  const F = (D.Feedback || []).slice().reverse(), C = D.Collaborators || [], shown = F.filter(f => FBF === 'all' || f.status === FBF);
+  const lk = NEWLINK ? `<div class="card hot"><b>Link for ${esc(NEWLINK.label)}</b> (shown once. Send it yourself, it is private to them.)<br><input id="clink" readonly value="${esc(NEWLINK.link)}" style="width:100%;margin:6px 0"><button class="b go" id="ccopy">Copy link</button> <button class="b" id="cdone">Done</button></div>` : '';
+  return `<h2>Feedback inbox</h2><p class="sample">Everything collaborators write is saved in the Feedback tab of the Sheet. Accepting an item can also save it into an employee's brain.</p>
+  <div class="card"><b>Collaborators</b> <span class="note">Each has their own private link. They can read, run simulated tests (marked [sim], limited per day, counted in the AI spend cap) and send feedback. Switch a link off to stop it at once.</span>
+  ${C.map(c => `<div style="margin:6px 0"><span class="tag" style="${c.status === 'active' ? '' : 'opacity:.5'}">${esc(c.status)}</span><b>${esc(c.label)}</b> <span class="note">${esc(c.email)} · created ${esc(String(c.created).slice(0, 10))}${c.runs_day ? ' · tests ' + esc(String(c.runs_count)) + ' on ' + esc(String(c.runs_day).slice(0, 10)) : ''}</span> <button class="b" data-cset="${esc(c.collab_id)}" data-st="${c.status === 'active' ? 'off' : 'active'}">${c.status === 'active' ? 'Switch off' : 'Switch on'}</button></div>`).join('') || '<p class="note">No collaborators yet.</p>'}
+  <div style="margin-top:8px"><input id="cname" placeholder="Name or label" style="width:160px"> <input id="cemail" placeholder="Email (for your records)" style="width:220px"> <button class="b go" id="ccreate">Create private link</button></div></div>${lk}
+  <div class="btns" style="margin:10px 0">${[['new', 'New'], ['seen', 'Seen'], ['accepted', 'Accepted'], ['dismissed', 'Dismissed'], ['all', 'All']].map(x => `<button class="b${FBF === x[0] ? ' go' : ''}" data-fbf="${x[0]}">${x[1]} <span class="tag">${x[0] === 'all' ? F.length : F.filter(f => f.status === x[0]).length}</span></button>`).join('')}</div>
+  ${shown.map(f => `<div class="card${f.status === 'new' ? ' hot' : ''}"><span class="tag">${esc(f.kind)}</span><span class="tag">${esc(f.status)}</span><b>${esc(f.from)}</b> <span class="note">${esc(f.page || 'General')}${f.ref ? ' · ' + esc(f.ref) : ''} · ${esc(String(f.created).slice(0, 16))} · ${esc(f.fb_id)}</span>${f.ref && /^[A-Z]-?\d|^B/.test(f.ref) ? '' : ''}<div style="margin:6px 0">${esc(String(f.text).replace(/^'/, ''))}</div>
+  <input id="fn-${esc(f.fb_id)}" placeholder="Your note (optional)" value="${esc(f.owner_note || '')}" style="width:60%"> <select id="fa-${esc(f.fb_id)}">${AGOPT(f.lesson_agent)}</select>
+  <div class="btns" style="margin-top:6px"><button class="b" data-fs="${esc(f.fb_id)}" data-st="seen">Seen</button><button class="b go" data-fs="${esc(f.fb_id)}" data-st="accepted">Accept</button><button class="b" data-fs="${esc(f.fb_id)}" data-st="dismissed">Dismiss</button></div></div>`).join('') || '<p class="note">Nothing here.</p>'}`;
+}
 const V = {
+  Collaborate: collabView,
+  Feedback: feedbackView,
   Decisions: decisions,
   Owner() {
     const t = today(), occ = D.Properties.map(p => {
@@ -567,6 +620,28 @@ function render() {
   window.scrollTo(0, y);
 }
 
+function openFb(ref) { $('fbm-where').textContent = 'Page: ' + (VLABEL[view] || view) + (ref ? ' · item ' + ref : ''); $('fbm-where').dataset.ref = ref || ''; $('fbm-text').value = ''; $('fbmodal').style.display = 'flex'; $('fbm-text').focus(); }
+function sendFb(kind, text, page, ref, done) {
+  if (String(text).trim().length < 3) { toast('Write a few words first.', true); return; }
+  google.script.run.withSuccessHandler(r => { CFL = r.mine; if (done) done(); render(); toast('Thank you. Saved to the Feedback sheet for Robo.'); }).withFailureHandler(er => toast(er.message || String(er), true)).collabSubmit(kind, text, page, ref);
+}
+document.addEventListener('click', e => {
+  const t = e.target.closest('#fbfab,#fbm-close,#fbm-send,#cf-send,#ccreate,#ccopy,#cdone,[data-cset],[data-fs],[data-fbf],[data-fb]'); if (!t) return;
+  if (t.dataset.fb !== undefined && ROLE.role !== 'collab') return;
+  e.stopPropagation(); e.preventDefault();
+  if (t.id === 'fbfab') openFb(view === 'Chats' ? sel : '');
+  else if (t.dataset.fb !== undefined) openFb(t.dataset.fb);
+  else if (t.id === 'fbm-close') $('fbmodal').style.display = 'none';
+  else if (t.id === 'fbm-send') sendFb($('fbm-kind').value, $('fbm-text').value, VLABEL[view] || view, $('fbm-where').dataset.ref, () => { $('fbmodal').style.display = 'none'; });
+  else if (t.id === 'cf-send') { CFD = { kind: $('cf-kind').value, text: $('cf-text').value }; sendFb(CFD.kind, CFD.text, $('cf-page').value ? (VLABEL[$('cf-page').value] || $('cf-page').value) : 'General', '', () => { CFD.text = ''; }); }
+  else if (t.id === 'ccreate') { google.script.run.withSuccessHandler(r => { D = r.data; NEWLINK = { label: $('cname') ? $('cname').value : '', link: r.link }; render(); toast('Private link created. Copy it now.'); }).withFailureHandler(er => toast(er.message || String(er), true)).collabCreate($('cname').value, $('cemail').value); }
+  else if (t.id === 'ccopy') { const i = $('clink'); i.select(); try { navigator.clipboard.writeText(i.value); toast('Link copied.'); } catch (x) { toast('Select the link and copy it.'); } }
+  else if (t.id === 'cdone') { NEWLINK = null; render(); }
+  else if (t.dataset.cset) call('collabSet', t.dataset.cset, t.dataset.st);
+  else if (t.dataset.fbf) { FBF = t.dataset.fbf; render(); }
+  else if (t.dataset.fs) { const n = $('fn-' + t.dataset.fs), a = $('fa-' + t.dataset.fs); call('feedbackSet', t.dataset.fs, t.dataset.st, n ? n.value : '', a ? a.value : ''); }
+}, true);
+document.addEventListener('input', e => { if (e.target.id === 'cf-text') CFD.text = e.target.value; if (e.target.id === 'cf-kind') CFD.kind = e.target.value; });
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-v],[data-grp],[data-chtab],[data-gsay],[data-wf],[data-wfset],[data-e],[data-a],[data-mode],[data-l],[data-c],[data-p],[data-g],[data-run],[data-day],[data-send],[data-askc],#seed,#eod,#insadd,#eodrep,#fupb,#nrev,#markread,#bcur,#bmig,#bnew,#fbsave,#fbcancel,[data-bag],[data-bsave],[data-bret],[data-bsh],[data-fb],[data-fl],[data-cj],[data-cc]'); if (!t) return;
   const ds = t.dataset;
@@ -839,7 +914,7 @@ function resume() { setTimeout(() => { if (micOn && !speaking && !busy) { try { 
 $('send').onclick = () => { const tx = $('txt').value.trim(); if (!tx) return; const r = route(tx); $('txt').value = ''; ask(r.agent, r.text, r.routed ? r : null); };
 $('txt').addEventListener('keydown', e => { if (e.key === 'Enter') $('send').click(); });
 $('pause').onclick = () => { const f = !paused(), r = D.Settings.find(x => x.key === 'agents_paused'); if (r) r.value = f ? 'TRUE' : 'FALSE'; render(); toast(f ? 'Pausing all agents…' : 'Resuming agents…'); call('setPaused', f); };
-google.script.run.withSuccessHandler(r => { D = r; render(); })
+google.script.run.withSuccessHandler(r => { D = r; render(); google.script.run.withSuccessHandler(w => applyRole(w)).withFailureHandler(() => {}).whoami(); })
   .withFailureHandler(e => { $('main').textContent = 'Could not load the Sheet: ' + (e.message || e); }).getAll();
 
 /* ---------- employee behaviour in code (no AI calls): stop talking, to-do list, guest-reply alerts ---------- */
