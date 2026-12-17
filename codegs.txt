@@ -17,13 +17,14 @@ function setupApiToken() {
   if (!p.getProperty('API_TOKEN')) p.setProperty('API_TOKEN', Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, ''));
   return 'API token is set (' + p.getProperty('API_TOKEN').length + ' characters)';
 }
-var API_FNS_ = { getAll: 1, askAgent: 1, speakEL: 1, decideApproval: 1, addInstruction: 1, setChatMode: 1, setPaused: 1, setSimDate: 1, reviewLesson: 1, sendAsPerson: 1, runScenario: 1, endOfDay: 1, runBatch: 1, runConflict: 1, followUpSilent: 1, repairState: 1, reviewCases: 1, cleanChats: 1, getBrains: 1, brainSave: 1, brainRetire: 1, brainShare: 1, addFeedback: 1, curateBrains: 1, migrateLessons: 1, flagAction: 1, completeJob: 1, guestConfirmed: 1, migrateNames: 1, seedMore: 1, wfGuestSays: 1, wfFixDone: 1, wfRunScenario: 1, wfRunSet: 1, wfScenarios: 1, whoami: 1, collabSubmit: 1, collabMine: 1, collabCreate: 1, collabSet: 1, feedbackSet: 1 };
+var API_FNS_ = { getAll: 1, askAgent: 1, speakEL: 1, decideApproval: 1, addInstruction: 1, setChatMode: 1, setPaused: 1, setSimDate: 1, reviewLesson: 1, sendAsPerson: 1, runScenario: 1, endOfDay: 1, runBatch: 1, runConflict: 1, followUpSilent: 1, repairState: 1, reviewCases: 1, cleanChats: 1, getBrains: 1, brainSave: 1, brainRetire: 1, brainShare: 1, addFeedback: 1, curateBrains: 1, migrateLessons: 1, flagAction: 1, completeJob: 1, guestConfirmed: 1, migrateNames: 1, seedMore: 1, wfGuestSays: 1, wfFixDone: 1, wfRunScenario: 1, wfRunSet: 1, wfScenarios: 1, whoami: 1, collabAddMember: 1, collabSubmit: 1, collabMine: 1, collabCreate: 1, collabSet: 1, feedbackSet: 1 };
 var COLLAB_FNS_ = { whoami: 1, getAll: 1, getBrains: 1, wfScenarios: 1, wfGuestSays: 1, wfRunScenario: 1, wfRunSet: 1, collabSubmit: 1, collabMine: 1 };
 var COLLAB_ = null;
 function doPost(e) {
   let out;
   try {
     const b = JSON.parse(e.postData.contents), t = apiToken_();
+    if (b.fn === 'googleLogin') return ContentService.createTextOutput(JSON.stringify({ ok: true, result: googleLogin(String((b.args || [])[0] || '')) })).setMimeType(ContentService.MimeType.JSON);
     let c = null;
     if (!t || b.token !== t) { c = collabByToken_(b.token); if (!c) throw new Error('Not allowed'); }
     if (c ? !COLLAB_FNS_[b.fn] : !API_FNS_[b.fn]) throw new Error(c ? 'Not available with collaborator access' : 'Unknown function');
@@ -89,7 +90,7 @@ function getAll() {
     MEMO_ = JSON.stringify(out);
   }
   const res = JSON.parse(MEMO_);
-  (res.Collaborators || []).forEach(function (c) { delete c.token_hash; });
+  (res.Collaborators || []).forEach(function (c) { delete c.token_hash; delete c.session_hash; delete c.session_exp; });
   (function () { const pr = PropertiesService.getScriptProperties(), dy = Utilities.formatDate(new Date(), 'Etc/UTC', 'yyyy-MM-dd'); res.usage = { calls: Number(pr.getProperty('calls_' + dy) || 0), usd: Number(pr.getProperty('usd_' + dy) || 0), capCalls: Number(setting_('daily_call_cap', 500)), capUsd: Number(setting_('daily_spend_cap_usd', 0.8)) }; })();
   res.simRuns = Number(PropertiesService.getScriptProperties().getProperty('simruns_' + Utilities.formatDate(new Date(), 'Etc/UTC', 'yyyy-MM-dd')) || 0);
   return res;
@@ -1564,7 +1565,7 @@ function tabCached_(name) {
 }
 function collabByToken_(token) {
   token = String(token || ''); if (!/^[a-f0-9]{40,80}$/.test(token)) return null;
-  const h = hashTok_(token), r = tabCached_('Collaborators').filter(function (x) { return String(x.token_hash) === h && String(x.status) === 'active'; })[0];
+  const h = hashTok_(token), nowMs = Date.now(), r = tabCached_('Collaborators').filter(function (x) { return String(x.status) === 'active' && (String(x.token_hash) === h || (String(x.session_hash) === h && Number(x.session_exp) > nowMs)); })[0];
   return r || null;
 }
 function utcDay_() { return Utilities.formatDate(new Date(), 'Etc/UTC', 'yyyy-MM-dd'); }
@@ -1592,7 +1593,7 @@ function collabAfter_(fn, args, res) {
 function whoami() {
   if (!COLLAB_) return { role: 'owner', label: 'Robo' };
   const lim = Number(setting_('collab_daily_runs', 6)), used = String(COLLAB_.runs_day) === utcDay_() ? Number(COLLAB_.runs_count || 0) : 0;
-  return { role: 'collab', label: COLLAB_.label, limit: lim, used: used };
+  return { role: 'collab', label: COLLAB_.label, email: COLLAB_.email, limit: lim, used: used };
 }
 function collabSubmit(kind, text, page, ref) {
   kind = FB_KINDS_.indexOf(kind) >= 0 ? kind : 'Feedback';
@@ -1633,5 +1634,38 @@ function feedbackSet(id, status, note, agent) {
     if (status === 'accepted' && BRAINS.indexOf(agent) >= 0) { const e = brainAdd_(agent, { kind: 'feedback', situation: 'general', text: String(f.text).replace(/^'/, '').slice(0, 500), source: f.kind + ' from ' + f.from + ' (' + id + '), accepted by Robo', by: 'Robo' }); patchO.lesson_agent = agent; steps.push('Saved into ' + agent + "'s brain (" + e + ').'); }
     patch_('Feedback', 'fb_id', id, patchO);
     return { steps: steps.length ? steps : ['Saved.'], data: getAll() };
+  });
+}
+
+/* ---- Sign in with Google (v28) ----
+ * The page gets a Google ID token for the signed-in person. This server checks it with Google, checks it was issued for our client id,
+ * and only lets in an email that is an active member in the Collaborators tab. It then returns a 30-day session token.
+ * Settings key google_client_id holds the public OAuth client id. No passwords are handled here.
+ */
+function googleLogin(idToken) {
+  const cid = String(setting_('google_client_id', '') || '').trim();
+  if (!cid) throw new Error('Google login is not switched on yet.');
+  idToken = String(idToken || ''); if (idToken.length < 100 || idToken.length > 4000) throw new Error('Sign-in failed.');
+  const r = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(idToken), { muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) throw new Error('Google did not accept this sign-in. Try again.');
+  const t = JSON.parse(r.getContentText());
+  if (t.aud !== cid || String(t.email_verified) !== 'true' || Number(t.exp) * 1000 < Date.now() || ['accounts.google.com', 'https://accounts.google.com'].indexOf(t.iss) < 0) throw new Error('Sign-in failed.');
+  const em = String(t.email || '').toLowerCase();
+  const m = readTab_('Collaborators').filter(function (x) { return String(x.email).toLowerCase() === em && String(x.status) === 'active'; })[0];
+  if (!m) throw new Error('This Google account is not a member yet. Ask Robo to add ' + em + '.');
+  const token = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').slice(0, 48);
+  locked_(function () { patch_('Collaborators', 'collab_id', m.collab_id, { session_hash: hashTok_(token), session_exp: Date.now() + 30 * 864e5, last_seen: now_() }); });
+  return { token: token, label: m.label };
+}
+function collabAddMember(label, email) {
+  label = String(label || '').trim().slice(0, 60); email = String(email || '').trim().toLowerCase().slice(0, 80);
+  if (!label) throw new Error('Give the member a name or label.');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Enter their Google email.');
+  return locked_(function () {
+    const ex = readTab_('Collaborators').filter(function (x) { return String(x.email).toLowerCase() === email; })[0];
+    if (ex) { patch_('Collaborators', 'collab_id', ex.collab_id, { status: 'active' }); return { steps: ['That email is already a member. It is switched on.'], data: getAll() }; }
+    const sh = ss_().getSheetByName('Collaborators');
+    append_('Collaborators', { collab_id: nextId_(sh, 'C-', 2), label: safeCell_(label, 60), email: safeCell_(email, 80), token_hash: '', status: 'active', created: now_(), runs_count: 0 });
+    return { steps: [email + ' can now sign in with Google.'], data: getAll() };
   });
 }
